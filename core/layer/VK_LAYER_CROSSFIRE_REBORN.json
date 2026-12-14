@@ -1,0 +1,19 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_CROSSFIRE_REBORN",
+    "type": "GLOBAL",
+    "library_path": ".\\CrossFireVulkanLayer.dll",
+    "api_version": "1.2.0",
+    "implementation_version": "1",
+    "description": "CrossFire Reborn Multi-GPU & FSR 1 (EASU/RCAS) Implicit Layer",
+    "functions": {
+      "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion",
+      "vkGetInstanceProcAddr": "vkGetInstanceProcAddr",
+      "vkGetDeviceProcAddr": "vkGetDeviceProcAddr"
+    },
+    "disable_environment": {
+      "DISABLE_CROSSFIRE_REBORN_LAYER": "1"
+    }
+  }
+}

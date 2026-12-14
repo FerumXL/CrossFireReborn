@@ -1,0 +1,8 @@
+<UserControl x:Class="CrossFireControlCenter.Controls.LiveLineChart"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             MinHeight="110">
+    <Grid>
+        <Canvas x:Name="PlotCanvas" ClipToBounds="True" />
+    </Grid>
+</UserControl>

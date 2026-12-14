@@ -1,0 +1,5 @@
+LIBRARY CrossFireVulkanLayer
+EXPORTS
+    vkNegotiateLoaderLayerInterfaceVersion
+    vkGetInstanceProcAddr
+    vkGetDeviceProcAddr

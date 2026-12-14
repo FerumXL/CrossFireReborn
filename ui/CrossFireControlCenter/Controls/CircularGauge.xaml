@@ -1,0 +1,41 @@
+<UserControl x:Class="CrossFireControlCenter.Controls.CircularGauge"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="98" Height="90">
+    <Grid>
+        <Canvas x:Name="GaugeCanvas" Width="98" Height="90">
+            <!-- Soft dark recessed glass backing behind gauge -->
+            <Ellipse Width="78" Height="78" Canvas.Left="10" Canvas.Top="8" Fill="#44070B14" />
+            <!-- Smooth upper-horseshoe track arc (220° sweep over top like reference) -->
+            <Path x:Name="TrackPath" Stroke="#334563" StrokeThickness="8.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.55" />
+            <!-- Soft outer neon bloom pass -->
+            <Path x:Name="GlowArcPath" StrokeThickness="11" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.45">
+                <Path.Effect>
+                    <BlurEffect Radius="10" />
+                </Path.Effect>
+            </Path>
+            <!-- Crisp foreground glossy arc -->
+            <Path x:Name="ArcPath" StrokeThickness="8.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+        </Canvas>
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,12,0,0">
+            <TextBlock x:Name="ValueText"
+                       Text="0%"
+                       FontFamily="{StaticResource HudNumberFont}"
+                       Foreground="#FFFFFF"
+                       FontSize="22"
+                       FontWeight="SemiBold"
+                       HorizontalAlignment="Center">
+                <TextBlock.Effect>
+                    <DropShadowEffect ShadowDepth="0" BlurRadius="8" Color="#000000" Opacity="0.7" />
+                </TextBlock.Effect>
+            </TextBlock>
+            <TextBlock x:Name="LabelText"
+                       Text="Загрузка GPU"
+                       Foreground="#CBD5E1"
+                       FontSize="9"
+                       FontWeight="Medium"
+                       HorizontalAlignment="Center"
+                       Margin="0,1,0,0" />
+        </StackPanel>
+    </Grid>
+</UserControl>

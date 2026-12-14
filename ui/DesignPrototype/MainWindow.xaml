@@ -1,0 +1,1019 @@
+<Window x:Class="CrossFireDesignPreview.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:controls="clr-namespace:CrossFireDesignPreview.Controls"
+        Title="CrossFire Reborn Control Center — Design Preview"
+        Width="1440" Height="810"
+        MinWidth="960" MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="#070A11"
+        FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            ResizeBorderThickness="6"
+                            GlassFrameThickness="0"
+                            CornerRadius="10" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- Shared card look (design units = reference screenshot pixels, 1672x941) -->
+        <LinearGradientBrush x:Key="CardFill" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#101A26" Offset="0" />
+            <GradientStop Color="#0C141E" Offset="1" />
+        </LinearGradientBrush>
+        <Style x:Key="CardBorder" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource CardFill}" />
+            <Setter Property="BorderBrush" Value="#1B2940" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="14" />
+        </Style>
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#F4F7FC" />
+        </Style>
+        <Style x:Key="MetricValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#F4F7FC" />
+        </Style>
+        <Style x:Key="MetricLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="#8996AA" />
+            <Setter Property="Margin" Value="0,5,0,0" />
+        </Style>
+        <Style x:Key="StatLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Foreground" Value="#A9B5C6" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="StatValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="StatBox" TargetType="Border">
+            <Setter Property="Width" Value="155" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Background" Value="#0E1624" />
+            <Setter Property="BorderBrush" Value="#1D2B42" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+        </Style>
+        <Style x:Key="LegendLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14.5" />
+            <Setter Property="Foreground" Value="#D3DCE8" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="LegendValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="StatusText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Foreground" Value="#C8D2E0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="PillText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15.6" />
+            <Setter Property="Foreground" Value="#A9B5C6" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- Glossy infinity brand mark (blue -> red ribbon with soft glow) -->
+        <DataTemplate x:Key="InfinityMark">
+            <Viewbox Stretch="Uniform">
+                <Canvas Width="96" Height="40">
+                    <Path Data="M 48,20 C 38,6 14,2 8,18 C 3,33 30,37 48,20 C 62,4 84,6 89,20 C 93,34 64,37 48,20 Z"
+                          StrokeThickness="9" StrokeLineJoin="Round">
+                        <Path.Stroke>
+                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                <GradientStop Color="#2F8DFF" Offset="0" />
+                                <GradientStop Color="#58B2FF" Offset="0.40" />
+                                <GradientStop Color="#FF6A80" Offset="0.60" />
+                                <GradientStop Color="#D9243C" Offset="1" />
+                            </LinearGradientBrush>
+                        </Path.Stroke>
+                        <Path.Effect>
+                            <DropShadowEffect Color="#6A6CFF" BlurRadius="13" ShadowDepth="0" Opacity="0.5" />
+                        </Path.Effect>
+                    </Path>
+                    <Path Data="M 48,20 C 38,6 14,2 8,18 C 3,33 30,37 48,20 C 62,4 84,6 89,20 C 93,34 64,37 48,20 Z"
+                          StrokeThickness="2.2" Stroke="#88FFFFFF" StrokeLineJoin="Round" Opacity="0.55">
+                        <Path.RenderTransform>
+                            <TranslateTransform X="0.5" Y="-2.6" />
+                        </Path.RenderTransform>
+                    </Path>
+                </Canvas>
+            </Viewbox>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Border x:Name="OuterWindowBorder" Background="#070A11" BorderBrush="#182334" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+        <Viewbox Stretch="Uniform">
+            <!-- ======= DESIGN CANVAS: 1672 x 941 (exact reference size) ======= -->
+            <Grid Width="1672" Height="941" ClipToBounds="True" Background="#070A11">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="277" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- ==================== LEFT SIDEBAR (full height) ==================== -->
+                <Border Grid.Column="0" Background="#060A10" BorderBrush="#111B2A" BorderThickness="0,0,1,0" ClipToBounds="True">
+                    <Grid>
+                        <!-- Mountains artwork cut from the reference (text removed) -->
+                        <Image Source="pack://application:,,,/Assets/sidebar_ref.png" Stretch="Fill" Height="341" Width="277"
+                               HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False" />
+
+                        <!-- Navigation -->
+                        <StackPanel VerticalAlignment="Top" Margin="10,135.5,12,0">
+                            <RadioButton GroupName="MainNav" Style="{StaticResource SidebarNavButtonStyle}"
+                                         IsChecked="{Binding IsOverviewPage, Mode=OneWay}"
+                                         Command="{Binding NavigateCommand}" CommandParameter="Overview">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconHome}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                          StrokeThickness="1.6" Width="30" Height="30" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,21,0" />
+                                    <TextBlock Text="Overview" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainNav" Style="{StaticResource SidebarNavButtonStyle}"
+                                         IsChecked="{Binding IsGpuManagerPage, Mode=OneWay}"
+                                         Command="{Binding NavigateCommand}" CommandParameter="GpuManager">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconGpuChip}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                          StrokeThickness="1.5" Width="30" Height="30" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,21,0" />
+                                    <TextBlock Text="GPU Manager" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainNav" Style="{StaticResource SidebarNavButtonStyle}"
+                                         IsChecked="{Binding IsGameLibraryPage, Mode=OneWay}"
+                                         Command="{Binding NavigateCommand}" CommandParameter="GameLibrary">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconGamepad}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                          StrokeThickness="1.5" Width="30" Height="30" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,21,0" />
+                                    <TextBlock Text="Game Library" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainNav" Style="{StaticResource SidebarNavButtonStyle}"
+                                         IsChecked="{Binding IsPerformanceLabPage, Mode=OneWay}"
+                                         Command="{Binding NavigateCommand}" CommandParameter="PerformanceLab">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconBarChart}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                          StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Width="26" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,23,0" />
+                                    <TextBlock Text="Performance Lab" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainNav" Style="{StaticResource SidebarNavButtonStyle}"
+                                         IsChecked="{Binding IsVramManagerPage, Mode=OneWay}"
+                                         Command="{Binding NavigateCommand}" CommandParameter="VramManager">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconLayers}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                          StrokeThickness="1.5" StrokeLineJoin="Round" Width="30" Height="30" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,21,0" />
+                                    <TextBlock Text="VRAM Manager" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainNav" Style="{StaticResource SidebarNavButtonStyle}"
+                                         IsChecked="{Binding IsRuntimeMonitorPage, Mode=OneWay}"
+                                         Command="{Binding NavigateCommand}" CommandParameter="RuntimeMonitor">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconPulse}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                          StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Width="30" Height="30" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,21,0" />
+                                    <TextBlock Text="Runtime Monitor" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="MainNav" Style="{StaticResource SidebarNavButtonStyle}"
+                                         IsChecked="{Binding IsSettingsPage, Mode=OneWay}"
+                                         Command="{Binding NavigateCommand}" CommandParameter="Settings">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{StaticResource IconSettings}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                          StrokeThickness="1.4" Width="30" Height="30" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,21,0" />
+                                    <TextBlock Text="Settings" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+
+                        <!-- Platform caption -->
+                        <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="40,0,0,64" IsHitTestVisible="False">
+                            <TextBlock Text="M U L T I - G P U" FontSize="14.5" FontWeight="Medium" Foreground="#A7B4C7" />
+                            <TextBlock Text="R E N D E R I N G P L A T F O R M" FontSize="14.5" FontWeight="Medium" Foreground="#A7B4C7" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Brand (overlaps sidebar edge like the reference) -->
+                        <Grid Grid.ColumnSpan="2" Width="340" Height="125" HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent" Panel.ZIndex="20" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                            <Image Source="pack://application:,,,/Assets/logo_mark.png" Width="112" Height="68" Stretch="Fill"
+                                   HorizontalAlignment="Left" VerticalAlignment="Top" Margin="22,14,0,0" RenderOptions.BitmapScalingMode="HighQuality">
+                                <Image.Effect>
+                                    <DropShadowEffect Color="#7A7CFF" BlurRadius="16" ShadowDepth="0" Opacity="0.32" />
+                                </Image.Effect>
+                            </Image>
+                            <TextBlock Text="CrossFire" FontFamily="{StaticResource BrandDisplayFont}" FontSize="33" FontWeight="Bold" FontStyle="Italic"
+                                       Foreground="#FFFFFF" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="134,11,0,0" />
+                            <TextBlock Text="REBORN" FontFamily="{StaticResource BrandDisplayFont}" FontSize="38" FontWeight="Bold" FontStyle="Italic"
+                                       Foreground="#F2304A" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="132,35,0,0">
+                                <TextBlock.Effect>
+                                    <DropShadowEffect Color="#E11D48" BlurRadius="12" ShadowDepth="0" Opacity="0.5" />
+                                </TextBlock.Effect>
+                            </TextBlock>
+                            <TextBlock Text="®" FontSize="9" Foreground="#FF4D6D" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="297,44,0,0" />
+                            <TextBlock Text="C  O  N  T  R  O  L C  E  N  T  E  R" FontSize="13.5" FontWeight="Medium" Foreground="#CFD8E5"
+                                       HorizontalAlignment="Left" VerticalAlignment="Top" Margin="134,79,0,0" />
+                        </Grid>
+
+
+                <!-- ==================== RIGHT WORKSPACE ==================== -->
+                <Grid Grid.Column="1" ClipToBounds="True">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="66" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="50" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Ambient shards cut from the reference (title/toast text removed) -->
+                    <Image Grid.Row="1" Source="pack://application:,,,/Assets/header_ref.png" Width="1356" Height="106"
+                           HorizontalAlignment="Left" VerticalAlignment="Top" Margin="39,0,0,0" IsHitTestVisible="False" Stretch="Fill" />
+
+                    <!-- ==================== TOP BAR ==================== -->
+                    <Border Grid.Row="0" Background="#B3070B12" BorderBrush="#122033" BorderThickness="0,0,0,1"
+                            MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                        <Grid>
+                            <!-- Runtime pill -->
+                            <Border Background="#0C1420" CornerRadius="9" Width="197" Height="36" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="88,14,0,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0,0,0">
+                                    <Ellipse Width="17" Height="17" Fill="{Binding TopRuntimeBrush}" Margin="0,0,5,0">
+                                        <Ellipse.Effect>
+                                            <DropShadowEffect Color="#34D399" BlurRadius="10" ShadowDepth="0" Opacity="0.9" />
+                                        </Ellipse.Effect>
+                                    </Ellipse>
+                                    <TextBlock Text="Runtime: " Style="{StaticResource PillText}" />
+                                    <TextBlock Text="{Binding TopRuntimeStatus}" Style="{StaticResource PillText}" FontWeight="SemiBold" Foreground="{Binding TopRuntimeBrush}" />
+                                </StackPanel>
+                            </Border>
+                            <Border Width="1" Height="30" Background="#1B2A3F" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="305,18,0,0" />
+                            <!-- Mode pill -->
+                            <Border Background="#0C1420" CornerRadius="9" Width="245" Height="36" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="328,14,0,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <TextBlock Text="Режим: " Style="{StaticResource PillText}" />
+                                    <TextBlock Text="{Binding TopModeText}" Style="{StaticResource PillText}" FontWeight="SemiBold" Foreground="#34D399" />
+                                </StackPanel>
+                            </Border>
+                            <Border Width="1" Height="30" Background="#1B2A3F" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="593,18,0,0" />
+                            <!-- GPU pill -->
+                            <Border Background="#0C1420" CornerRadius="9" Width="110" Height="36" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="618,14,0,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                    <TextBlock Text="GPU: " Style="{StaticResource PillText}" />
+                                    <TextBlock Text="{Binding GpuCountBadge}" Style="{StaticResource PillText}" FontWeight="SemiBold" Foreground="#34D399" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Version -->
+                            <TextBlock Text="v0.1.0 (Alpha)" FontSize="15.5" Foreground="#B4C0D0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="1024,0,0,0" />
+
+                            <!-- Bell -->
+                            <Button x:Name="BellButton" Style="{StaticResource CaptionButtonStyle}" Width="50" Height="44"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="1143,0,0,0"
+                                    Command="{Binding ToggleBellPopupCommand}" ToolTip="Центр уведомлений">
+                                <Grid Width="28" Height="30">
+                                    <Path Data="{StaticResource IconBell}" Stroke="#D5DEEA" StrokeThickness="1.7" Stretch="Uniform" Margin="2,3,2,1" />
+                                    <Ellipse Width="11" Height="11" Fill="#F0384A" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"
+                                             Visibility="{Binding HasUnreadNotifications, Converter={StaticResource BoolToVis}}">
+                                        <Ellipse.Effect>
+                                            <DropShadowEffect Color="#EF4444" BlurRadius="8" ShadowDepth="0" Opacity="0.9" />
+                                        </Ellipse.Effect>
+                                    </Ellipse>
+                                </Grid>
+                            </Button>
+                            <Popup IsOpen="{Binding IsBellPopupOpen, Mode=TwoWay}"
+                                   PlacementTarget="{Binding ElementName=BellButton}"
+                                   Placement="Bottom" HorizontalOffset="-300" VerticalOffset="8"
+                                   StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                                <Border Width="420" Background="#0F1726" BorderBrush="#283A54" BorderThickness="1" CornerRadius="12" Padding="18" Margin="10">
+                                    <Border.Effect>
+                                        <DropShadowEffect Color="#000000" BlurRadius="24" ShadowDepth="6" Opacity="0.78" />
+                                    </Border.Effect>
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <TextBlock Text="Уведомления системы" FontSize="17" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                                            <Button Content="Очистить все" HorizontalAlignment="Right" Cursor="Hand"
+                                                    Command="{Binding ClearNotificationsCommand}"
+                                                    Background="Transparent" BorderThickness="0" Foreground="#38BDF8" FontSize="14" />
+                                        </Grid>
+                                        <ItemsControl ItemsSource="{Binding RecentNotifications}" MaxHeight="300">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#141F31" BorderBrush="#213149" BorderThickness="1" CornerRadius="9" Padding="12,10" Margin="0,0,0,8">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="4" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0" Background="{Binding AccentBrush}" CornerRadius="2" />
+                                                            <StackPanel Grid.Column="1" Margin="11,0,0,0">
+                                                                <Grid>
+                                                                    <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="#F1F5F9" />
+                                                                    <TextBlock Text="{Binding Time}" FontSize="12.5" Foreground="#64748B" HorizontalAlignment="Right" />
+                                                                </Grid>
+                                                                <TextBlock Text="{Binding Message}" FontSize="13.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,3,0,0" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </Popup>
+
+                            <Border Width="1" Height="30" Background="#1B2A3F" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1210,18,0,0" />
+
+                            <!-- Window controls -->
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0">
+                                <Button Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" ToolTip="Свернуть">
+                                    <Path Data="M 0,0 L 16,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" />
+                                </Button>
+                                <Button Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" ToolTip="Развернуть">
+                                    <Rectangle Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" />
+                                </Button>
+                                <Button Style="{StaticResource CloseCaptionButtonStyle}" Click="Close_Click" ToolTip="Закрыть">
+                                    <Path Data="M 0,0 L 15,15 M 15,0 L 0,15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- ==================== PAGE 1: OVERVIEW ==================== -->
+                    <Grid x:Name="OverviewPage" Grid.Row="1" Visibility="{Binding IsOverviewPage, Converter={StaticResource BoolToVis}}">
+
+                        <TextBlock Text="Overview" FontSize="34" FontWeight="SemiBold" Foreground="#D9E0EC"
+                                   HorizontalAlignment="Left" VerticalAlignment="Top" Margin="75,14,0,0" />
+                        <TextBlock Text="Состояние системы, нагрузка и распределение ресурсов" FontSize="16.5" Foreground="#A8B4C5"
+                                   HorizontalAlignment="Left" VerticalAlignment="Top" Margin="75,63,0,0" />
+
+                        <!-- Ready toast -->
+                        <Border x:Name="ToastBanner" Width="395" Height="86" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="980,24,0,0"
+                                Visibility="{Binding IsBannerVisible, Converter={StaticResource BoolToVis}}"
+                                Background="{Binding BannerBgBrush}" BorderBrush="{Binding BannerBorderBrush}" BorderThickness="1.2" CornerRadius="14">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="ToastSlideTransform" X="0" />
+                            </Border.RenderTransform>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#10B981" BlurRadius="18" ShadowDepth="0" Opacity="0.18" />
+                            </Border.Effect>
+                            <Grid>
+                                <Grid Width="44" Height="44" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="17,0,0,0">
+                                    <Ellipse Stroke="{Binding BannerAccentBrush}" StrokeThickness="2.6" Fill="#1622C55E" />
+                                    <Path Data="M 12.5,22.5 L 19.5,29 L 31.5,15.5" Stroke="{Binding BannerAccentBrush}"
+                                          StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                </Grid>
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" Margin="79,0,0,0">
+                                    <TextBlock Text="{Binding BannerTitle}" FontSize="17.7" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                    <TextBlock Text="{Binding BannerLine1}" FontSize="12.7" Foreground="#D3DCE8" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding BannerLine2}" FontSize="12.7" Foreground="#D3DCE8" />
+                                </StackPanel>
+                                <Button Content="✕" Command="{Binding DismissBannerCommand}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,7,0"
+                                        Background="Transparent" BorderThickness="0" Foreground="#40526B" FontSize="10" Opacity="0.6" Cursor="Hand" ToolTip="Скрыть уведомление" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Banner -->
+                        <Border Width="1027" Height="138" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="15,106,0,0"
+                                CornerRadius="14" BorderBrush="#1A2840" BorderThickness="1" ClipToBounds="True" Background="#080D16">
+                            <Grid>
+                                <Image Source="pack://application:,,,/Assets/banner_ref.png" Stretch="Fill" />
+                                <Border Width="260" HorizontalAlignment="Center">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                            <GradientStop Color="#00070B12" Offset="0" />
+                                            <GradientStop Color="#C0070B12" Offset="0.22" />
+                                            <GradientStop Color="#C0070B12" Offset="0.78" />
+                                            <GradientStop Color="#00070B12" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                                <Image Source="pack://application:,,,/Assets/logo_mark_banner.png" Width="106" Height="48" Stretch="Fill"
+                                       HorizontalAlignment="Left" VerticalAlignment="Top" Margin="470,4,0,0" RenderOptions.BitmapScalingMode="HighQuality">
+                                    <Image.Effect>
+                                        <DropShadowEffect Color="#8A7CFF" BlurRadius="14" ShadowDepth="0" Opacity="0.3" />
+                                    </Image.Effect>
+                                </Image>
+                                <TextBlock Text="CrossFire" FontFamily="{StaticResource BrandDisplayFont}" FontSize="34" FontWeight="Bold" FontStyle="Italic"
+                                           Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,43,0,0" />
+                                <TextBlock Text="REBORN" FontFamily="{StaticResource BrandDisplayFont}" FontSize="29" FontWeight="Bold" FontStyle="Italic"
+                                           Foreground="#F2304A" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,74,0,0">
+                                    <TextBlock.Effect>
+                                        <DropShadowEffect Color="#E11D48" BlurRadius="12" ShadowDepth="0" Opacity="0.5" />
+                                    </TextBlock.Effect>
+                                </TextBlock>
+                                <TextBlock Text="M U L T I - G P U R U N T I M E" FontSize="12" FontWeight="Medium" Foreground="#C0CBDA"
+                                           HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,8" />
+                            </Grid>
+                        </Border>
+
+                        <!-- ==================== GPU 0 ==================== -->
+                        <Border Width="504.5" Height="240" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="15,256,0,0"
+                                CornerRadius="15" BorderThickness="1.3" ClipToBounds="True">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#12233F" Offset="0" />
+                                    <GradientStop Color="#0C1626" Offset="0.6" />
+                                    <GradientStop Color="#0A111C" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.BorderBrush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#2F86FA" Offset="0" />
+                                    <GradientStop Color="#1B5BB8" Offset="0.6" />
+                                    <GradientStop Color="#1A4A94" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.BorderBrush>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#2583F5" BlurRadius="20" ShadowDepth="0" Opacity="0.28" />
+                            </Border.Effect>
+                            <Grid>
+                                <Image Source="pack://application:,,,/Assets/gpu_card_blue.png" Stretch="UniformToFill" Width="330" Height="156"
+                                       HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,150,0" Opacity="0.15" IsHitTestVisible="False">
+                                    <Image.OpacityMask>
+                                        <RadialGradientBrush Center="0.72,0.5" GradientOrigin="0.72,0.5" RadiusX="0.62" RadiusY="0.7">
+                                            <GradientStop Color="#FFFFFFFF" Offset="0" />
+                                            <GradientStop Color="#80FFFFFF" Offset="0.55" />
+                                            <GradientStop Color="#00FFFFFF" Offset="1" />
+                                        </RadialGradientBrush>
+                                    </Image.OpacityMask>
+                                </Image>
+
+                                <Ellipse Width="13" Height="13" Fill="#2F8BFF" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23,19,0,0">
+                                    <Ellipse.Effect><DropShadowEffect Color="#2F8BFF" BlurRadius="9" ShadowDepth="0" Opacity="0.9" /></Ellipse.Effect>
+                                </Ellipse>
+                                <TextBlock Text="GPU 0 (Primary)" FontSize="14.8" FontWeight="Medium" Foreground="#4DA6FF"
+                                           HorizontalAlignment="Left" VerticalAlignment="Top" Margin="49,15,0,0" />
+                                <TextBlock Text="{Binding Gpu0Name}" FontSize="25" FontWeight="Bold" Foreground="#FFFFFF"
+                                           HorizontalAlignment="Left" VerticalAlignment="Top" Margin="24,41,0,0" />
+                                <TextBlock Text="{Binding Gpu0Specs}" FontSize="15" Foreground="#93A1B5"
+                                           HorizontalAlignment="Left" VerticalAlignment="Top" Margin="25,79,0,0" />
+
+                                <controls:HorseshoeGaugeControl Value="{Binding Gpu0Load}" Width="108" Height="108" StrokeWidth="8.5"
+                                                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="379,2,0,0"
+                                                                AccentStartColor="#1B6FF0" AccentEndColor="#3FD0FF" TrackColor="#172B47" />
+                                <TextBlock Text="{Binding Gpu0LoadText}" FontSize="23" FontWeight="Bold" Foreground="#FFFFFF"
+                                           Width="108" TextAlignment="Center" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="379,47,0,0" />
+                                <TextBlock Text="Загрузка GPU" FontSize="13.5" Foreground="#C3CFDE"
+                                           Width="130" TextAlignment="Center" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="368,77,0,0" />
+
+                                <Border Height="1" Background="#18283F" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="1,109,1,0" />
+
+                                <!-- metrics -->
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23,126,0,0">
+                                    <Path Data="{StaticResource IconThermometer}" Stroke="#D5DEEA" StrokeThickness="1.6" Width="22" Height="28" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu0Temp}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Температура" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <Border Width="1" Height="44" Background="#18283F" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="132,121,0,0" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="140,126,0,0">
+                                    <Path Data="{StaticResource IconPulse}" Stroke="#D5DEEA" StrokeThickness="1.7" Width="24" Height="24" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu0CoreClock}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Частота ядра" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="263,126,0,0">
+                                    <Path Data="{StaticResource IconGpuChip}" Stroke="#D5DEEA" StrokeThickness="1.5" Width="24" Height="24" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu0MemClock}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Частота памяти" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="395,126,0,0">
+                                    <Path Data="{StaticResource IconFan}" Fill="#B7C1D0" Width="25" Height="25" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu0Fan}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Вентилятор" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#18283F" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="1,170,1,0" />
+
+                                <!-- VRAM -->
+                                <TextBlock Text="VRAM" FontSize="14" FontWeight="Medium" Foreground="#D5DEEA" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="26,198,0,0" />
+                                <Border Width="240" Height="16" CornerRadius="8" Background="#1B3566" ClipToBounds="True"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top" Margin="85,201,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="{Binding Gpu0VramFillStar}" />
+                                            <ColumnDefinition Width="{Binding Gpu0VramEmptyStar}" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" CornerRadius="7.5">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                    <GradientStop Color="#2A78FA" Offset="0" />
+                                                    <GradientStop Color="#3F9CFF" Offset="1" />
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <TextBlock Text="{Binding Gpu0VramText}" FontSize="15.5" Foreground="#E3E9F2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="348,197,0,0" />
+                            </Grid>
+                        </Border>
+
+                        <!-- ==================== GPU 1 ==================== -->
+                        <Border Width="504.5" Height="240" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="537.5,256,0,0"
+                                CornerRadius="15" BorderThickness="1.3" ClipToBounds="True">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#221421" Offset="0" />
+                                    <GradientStop Color="#160F19" Offset="0.6" />
+                                    <GradientStop Color="#0F0C14" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.BorderBrush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#E33A52" Offset="0" />
+                                    <GradientStop Color="#992A3E" Offset="0.6" />
+                                    <GradientStop Color="#7C2636" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.BorderBrush>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#E63950" BlurRadius="20" ShadowDepth="0" Opacity="0.26" />
+                            </Border.Effect>
+                            <Grid>
+                                <Image Source="pack://application:,,,/Assets/gpu_card_red.png" Stretch="UniformToFill" Width="330" Height="156"
+                                       HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,150,0" Opacity="0.15" IsHitTestVisible="False">
+                                    <Image.OpacityMask>
+                                        <RadialGradientBrush Center="0.72,0.5" GradientOrigin="0.72,0.5" RadiusX="0.62" RadiusY="0.7">
+                                            <GradientStop Color="#FFFFFFFF" Offset="0" />
+                                            <GradientStop Color="#80FFFFFF" Offset="0.55" />
+                                            <GradientStop Color="#00FFFFFF" Offset="1" />
+                                        </RadialGradientBrush>
+                                    </Image.OpacityMask>
+                                </Image>
+
+                                <Ellipse Width="13" Height="13" Fill="#F23A52" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23,19,0,0">
+                                    <Ellipse.Effect><DropShadowEffect Color="#F23A52" BlurRadius="9" ShadowDepth="0" Opacity="0.9" /></Ellipse.Effect>
+                                </Ellipse>
+                                <TextBlock Text="GPU 1 (Secondary)" FontSize="14.8" FontWeight="Medium" Foreground="#F0556B"
+                                           HorizontalAlignment="Left" VerticalAlignment="Top" Margin="49,15,0,0" />
+                                <TextBlock Text="{Binding Gpu1Name}" FontSize="25" FontWeight="Bold" Foreground="#FFFFFF"
+                                           HorizontalAlignment="Left" VerticalAlignment="Top" Margin="24,41,0,0" />
+                                <TextBlock Text="{Binding Gpu1Specs}" FontSize="15" Foreground="#A19AA8"
+                                           HorizontalAlignment="Left" VerticalAlignment="Top" Margin="25,79,0,0" />
+
+                                <controls:HorseshoeGaugeControl Value="{Binding Gpu1Load}" Width="108" Height="108" StrokeWidth="8.5"
+                                                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="379,2,0,0"
+                                                                AccentStartColor="#D42A45" AccentEndColor="#FF5C74" TrackColor="#2E1A2A" />
+                                <TextBlock Text="{Binding Gpu1LoadText}" FontSize="23" FontWeight="Bold" Foreground="#FFFFFF"
+                                           Width="108" TextAlignment="Center" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="379,47,0,0" />
+                                <TextBlock Text="Загрузка GPU" FontSize="13.5" Foreground="#CFC4CE"
+                                           Width="130" TextAlignment="Center" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="368,77,0,0" />
+
+                                <Border Height="1" Background="#2A1B2B" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="1,109,1,0" />
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23,126,0,0">
+                                    <Path Data="{StaticResource IconThermometer}" Stroke="#D5DEEA" StrokeThickness="1.6" Width="22" Height="28" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu1Temp}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Температура" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <Border Width="1" Height="44" Background="#2A1B2B" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="132,121,0,0" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="140,126,0,0">
+                                    <Path Data="{StaticResource IconPulse}" Stroke="#D5DEEA" StrokeThickness="1.7" Width="24" Height="24" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu1CoreClock}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Частота ядра" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="263,126,0,0">
+                                    <Path Data="{StaticResource IconGpuChip}" Stroke="#D5DEEA" StrokeThickness="1.5" Width="24" Height="24" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu1MemClock}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Частота памяти" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="395,126,0,0">
+                                    <Path Data="{StaticResource IconFan}" Fill="#B7C1D0" Width="25" Height="25" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Gpu1Fan}" Style="{StaticResource MetricValue}" />
+                                        <TextBlock Text="Вентилятор" Style="{StaticResource MetricLabel}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#2A1B2B" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="1,170,1,0" />
+
+                                <TextBlock Text="VRAM" FontSize="14" FontWeight="Medium" Foreground="#D5DEEA" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="26,198,0,0" />
+                                <Border Width="240" Height="16" CornerRadius="8" Background="#4A2230" ClipToBounds="True"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top" Margin="85,201,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="{Binding Gpu1VramFillStar}" />
+                                            <ColumnDefinition Width="{Binding Gpu1VramEmptyStar}" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" CornerRadius="7.5">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                    <GradientStop Color="#E03145" Offset="0" />
+                                                    <GradientStop Color="#EE4A5E" Offset="1" />
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <TextBlock Text="{Binding Gpu1VramText}" FontSize="15.5" Foreground="#E8E2EA" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="348,197,0,0" />
+                            </Grid>
+                        </Border>
+
+                        <!-- ==================== QUICK ACTIONS ==================== -->
+                        <Border Style="{StaticResource CardBorder}" Width="322" Height="258" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1061,134,0,0">
+                            <Grid>
+                                <TextBlock Text="Быстрые действия" FontSize="20.5" FontWeight="SemiBold" Foreground="#F4F7FC" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16,12,0,0" />
+                                <Button Style="{StaticResource GreenQuickActionButtonStyle}" Command="{Binding StartRuntimeCommand}"
+                                        Width="286" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,50,0,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="30" Margin="0,0,20,0"><Path Data="M 0,0 L 15,9 L 0,18 Z" Fill="#36D58A" VerticalAlignment="Center" HorizontalAlignment="Center" /></Grid>
+                                        <TextBlock Text="Запустить Runtime" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource QuickActionButtonStyle}" Command="{Binding StopRuntimeCommand}"
+                                        Width="286" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,101,0,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="30" Margin="0,0,20,0"><Rectangle Width="15" Height="15" RadiusX="3" RadiusY="3" Fill="#D5DEEA" VerticalAlignment="Center" /></Grid>
+                                        <TextBlock Text="Остановить Runtime" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource QuickActionButtonStyle}" Command="{Binding ScanGamesCommand}"
+                                        Width="286" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,152,0,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="30" Margin="0,0,20,0"><Path Data="{StaticResource IconGamepad}" Stroke="#D5DEEA" StrokeThickness="1.6" Width="26" Height="26" Stretch="Uniform" VerticalAlignment="Center" /></Grid>
+                                        <TextBlock Text="Сканировать игры" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource QuickActionButtonStyle}" Command="{Binding OpenPerfLabCommand}"
+                                        Width="286" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,203,0,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="30" Margin="0,0,20,0"><Path Data="{StaticResource IconBarChart}" Stroke="#D5DEEA" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center" /></Grid>
+                                        <TextBlock Text="Открыть Performance Lab" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- ==================== ACTIVE PROFILE ==================== -->
+                        <Border Style="{StaticResource CardBorder}" Width="322" Height="90" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1061,406,0,0">
+                            <Grid>
+                                <Path Data="{StaticResource IconGamepad}" Stroke="#D5DEEA" StrokeThickness="1.6" Width="26" Height="26" Stretch="Uniform"
+                                      HorizontalAlignment="Left" VerticalAlignment="Top" Margin="21,8,0,0" />
+                                <TextBlock Text="Активный профиль" FontSize="16.3" FontWeight="SemiBold" Foreground="#F4F7FC" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="56,10,0,0" />
+                                <ComboBox Style="{StaticResource DarkComboBoxStyle}" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                                          Width="287" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="19,41,0,0" />
+                            </Grid>
+                        </Border>
+
+                        <!-- ==================== MIDDLE ROW ==================== -->
+                        <!-- Load split -->
+                        <Border Style="{StaticResource CardBorder}" Width="548" Height="106" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="15,511,0,0">
+                            <Grid>
+                                <TextBlock Text="Распределение нагрузки (кадр)" Style="{StaticResource CardTitle}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="21,10,0,0" />
+                                <Grid Width="492" Height="24" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="27,41,0,0">
+                                    <Border x:Name="SplitBarMask" Background="White" CornerRadius="12" />
+                                    <Grid>
+                                        <Grid.OpacityMask>
+                                            <VisualBrush Visual="{Binding ElementName=SplitBarMask}" />
+                                        </Grid.OpacityMask>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="{Binding FrameSplitGpu0Star}" />
+                                            <ColumnDefinition Width="{Binding FrameSplitGpu1Star}" />
+                                        </Grid.ColumnDefinitions>
+                                        <Rectangle Grid.Column="0" Fill="{StaticResource BlueDiagonalHatchBrush}" />
+                                        <Rectangle Grid.Column="1">
+                                            <Rectangle.Fill>
+                                                <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                    <GradientStop Color="#BE3446" Offset="0" />
+                                                    <GradientStop Color="#DD4D5E" Offset="1" />
+                                                </LinearGradientBrush>
+                                            </Rectangle.Fill>
+                                        </Rectangle>
+                                        <Rectangle Grid.ColumnSpan="2" Height="9" VerticalAlignment="Top" IsHitTestVisible="False">
+                                            <Rectangle.Fill>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                    <GradientStop Color="#30FFFFFF" Offset="0" />
+                                                    <GradientStop Color="#00FFFFFF" Offset="1" />
+                                                </LinearGradientBrush>
+                                            </Rectangle.Fill>
+                                        </Rectangle>
+                                    </Grid>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="29,77,0,0">
+                                    <Ellipse Width="16" Height="16" Fill="#3B82F6" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBlock Text="GPU 0: " FontSize="14" Foreground="#A9B5C6" />
+                                    <TextBlock Text="{Binding FrameSplitGpu0Text}" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,77,27,0">
+                                    <Ellipse Width="14" Height="14" Fill="#F23A52" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBlock Text="GPU 1: " FontSize="14" Foreground="#A9B5C6" />
+                                    <TextBlock Text="{Binding FrameSplitGpu1Text}" FontSize="15" FontWeight="Bold" Foreground="#FF5A6E" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Render mode -->
+                        <Border Style="{StaticResource CardBorder}" Width="436" Height="106" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="578,511,0,0">
+                            <Grid>
+                                <TextBlock Text="Режим рендеринга" Style="{StaticResource CardTitle}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23,10,0,0" />
+                                <Canvas Width="44" Height="42" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="34,39,0,0">
+                                    <Path Data="M 22,3 L 41,13 L 22,23 L 3,13 Z" Stroke="#38BDF8" StrokeThickness="2.4" Fill="#2038BDF8" StrokeLineJoin="Round" />
+                                    <Path Data="M 3,20 L 22,30 L 41,20" Stroke="#34D399" StrokeThickness="2.4" StrokeLineJoin="Round" />
+                                    <Path Data="M 3,27 L 22,37 L 41,27" Stroke="#22C55E" StrokeThickness="2.4" StrokeLineJoin="Round" />
+                                </Canvas>
+                                <TextBlock Text="{Binding RenderModeTitle}" FontSize="20" FontWeight="Bold" Foreground="#34D399" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="97,41,0,0" />
+                                <TextBlock Text="{Binding RenderModeSubtitle}" FontSize="10.8" Foreground="#8E9CB0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="97,72,0,0" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Frame sync -->
+                        <Border Style="{StaticResource CardBorder}" Width="354" Height="106" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1029,511,0,0">
+                            <Grid>
+                                <TextBlock Text="Синхронизация кадров" Style="{StaticResource CardTitle}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="21,10,0,0" />
+                                <Path Data="{StaticResource IconPulse}" Stroke="#34D399" StrokeThickness="2.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Width="42" Height="40" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="29,41,0,0" />
+                                <TextBlock Text="{Binding SyncLatencyText}" FontSize="19.5" FontWeight="Bold" Foreground="#34D399" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="89,41,0,0" />
+                                <TextBlock Text="Задержка между GPU" FontSize="12.3" Foreground="#8E9CB0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="89,70,0,0" />
+                            </Grid>
+                        </Border>
+
+                        <!-- ==================== BOTTOM ROW ==================== -->
+                        <!-- FPS -->
+                        <Border Style="{StaticResource CardBorder}" Width="706" Height="177" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="15,632,0,0">
+                            <Grid>
+                                <TextBlock Text="FPS (в реальном времени)" Style="{StaticResource CardTitle}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="22,8,0,0" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,23,0">
+                                    <TextBlock Text="{Binding FpsHeadlineNumber}" FontSize="30" FontWeight="Bold" Foreground="#FFFFFF" />
+                                    <TextBlock Text=" FPS" FontSize="21" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Bottom" Margin="2,0,0,4" />
+                                </StackPanel>
+                                <controls:LiveLineChartControl Width="490" Height="112" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="23,49,0,0"
+                                                               IsMultiSeries="False" MaxY="120" AxisFontSize="12.5" LeftAxisWidth="24" LineScale="0.85"
+                                                               SeriesA="{Binding FpsSeries}" Revision="{Binding ChartRevision}" />
+                                <Border Style="{StaticResource StatBox}" Margin="533,61,0,0">
+                                    <Grid><TextBlock Text="Средний FPS" Style="{StaticResource StatLabel}" /><TextBlock Text="{Binding AvgFpsText}" Style="{StaticResource StatValue}" /></Grid>
+                                </Border>
+                                <Border Style="{StaticResource StatBox}" Margin="533,96,0,0">
+                                    <Grid><TextBlock Text="1% Low" Style="{StaticResource StatLabel}" /><TextBlock Text="{Binding Low1FpsText}" Style="{StaticResource StatValue}" /></Grid>
+                                </Border>
+                                <Border Style="{StaticResource StatBox}" Margin="533,130,0,0">
+                                    <Grid><TextBlock Text="0.1% Low" Style="{StaticResource StatLabel}" /><TextBlock Text="{Binding Low01FpsText}" Style="{StaticResource StatValue}" /></Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- Resources -->
+                        <Border Style="{StaticResource CardBorder}" Width="644" Height="177" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="739,632,0,0">
+                            <Grid>
+                                <TextBlock Text="Использование ресурсов" FontSize="16.4" FontWeight="SemiBold" Foreground="#F4F7FC" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="21,7,0,0" />
+                                <controls:LiveLineChartControl Width="449" Height="100" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="20,49,0,0"
+                                                               IsMultiSeries="True" MaxY="100" AxisFontSize="12.5" LeftAxisWidth="42" LineScale="0.85"
+                                                               SeriesA="{Binding Gpu0Series}" SeriesB="{Binding Gpu1Series}" SeriesC="{Binding CpuSeries}"
+                                                               Revision="{Binding ChartRevision}" />
+                                <Rectangle Width="14.5" Height="14.5" RadiusX="3.5" RadiusY="3.5" Fill="#2583F5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="494,53,0,0" />
+                                <TextBlock Text="GPU 0" Style="{StaticResource LegendLabel}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="522,49,0,0" />
+                                <TextBlock Text="{Binding Gpu0LoadText}" Style="{StaticResource LegendValue}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,49,10,0" />
+                                <Rectangle Width="14.5" Height="14.5" RadiusX="3.5" RadiusY="3.5" Fill="#EF3B4F" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="494,86,0,0" />
+                                <TextBlock Text="GPU 1" Style="{StaticResource LegendLabel}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="522,82,0,0" />
+                                <TextBlock Text="{Binding Gpu1LoadText}" Style="{StaticResource LegendValue}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,82,10,0" />
+                                <Rectangle Width="14.5" Height="14.5" RadiusX="3.5" RadiusY="3.5" Fill="#9A3DF0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="494,120,0,0" />
+                                <TextBlock Text="CPU" Style="{StaticResource LegendLabel}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="522,116,0,0" />
+                                <TextBlock Text="{Binding CpuLoadText}" Style="{StaticResource LegendValue}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,116,10,0" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- ==================== PAGES 2–7 (legacy layout scaled up to the reference scale) ==================== -->
+                    <Grid Grid.Row="1">
+                        <Grid.LayoutTransform>
+                            <ScaleTransform ScaleX="1.16" ScaleY="1.16" />
+                        </Grid.LayoutTransform>
+                        <!-- ==================== PAGE 2: GPU MANAGER ==================== -->
+                        <Grid Margin="20,14,20,16" Visibility="{Binding IsGpuManagerPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="GPU Manager" FontSize="24" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock Text="Управление ролями видеокарт, топологией PCIe и проверка длинных названий оборудования без обрезок"
+                                           FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,16" />
+
+                                <Border Background="#0C131F" BorderBrush="#1B283C" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock Text="Тестирование стендов (проверка адаптивности вёрстки Overview)" FontSize="14.5" FontWeight="SemiBold" Foreground="#F4F7FC" />
+                                        <TextBlock Text="Переключите стенд, чтобы проверить отображение как эталонной пары Radeon R9 270X, так и длинных названий NVIDIA GeForce GTX 1060 6GB + Авто (Адаптивный планировщик)."
+                                                   FontSize="12" Foreground="#94A3B8" Margin="0,4,0,12" TextWrapping="Wrap" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Style="{StaticResource GreenQuickActionButtonStyle}" Command="{Binding ApplyReferencePresetCommand}" Padding="16,0" Margin="0,0,12,0"
+                                                    Content="Эталон референса: 2× Radeon R9 270X" />
+                                            <Button Style="{StaticResource QuickActionButtonStyle}" Command="{Binding ApplyLongNamesPresetCommand}" Padding="16,0"
+                                                    Content="Тест длинных строк: NVIDIA GeForce GTX 1060 6GB" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <UniformGrid Columns="2">
+                                    <Border Background="#0D1728" BorderBrush="#2583F5" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,8,0">
+                                        <StackPanel>
+                                            <TextBlock Text="GPU 0 — Ведущий адаптер (Primary)" FontSize="13" FontWeight="SemiBold" Foreground="#38BDF8" />
+                                            <TextBlock Text="{Binding Gpu0Name}" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,6,0,2" />
+                                            <TextBlock Text="{Binding Gpu0Specs}" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Шина: PCIe 3.0 x16 • Вывод дисплея: Активен • Vulkan 1.2 + DXGI 1.6" FontSize="12" Foreground="#CBD5E1" Margin="0,12,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="#1B0F18" BorderBrush="#D92E49" BorderThickness="1" CornerRadius="12" Padding="18" Margin="8,0,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="GPU 1 — Вспомогательный адаптер (Secondary)" FontSize="13" FontWeight="SemiBold" Foreground="#FB5670" />
+                                            <TextBlock Text="{Binding Gpu1Name}" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,6,0,2" />
+                                            <TextBlock Text="{Binding Gpu1Specs}" FontSize="12" Foreground="#94A3B8" />
+                                            <TextBlock Text="Шина: PCIe 3.0 x4 • Роль: Dual Render + VRAM Spillover + Compute Assist" FontSize="12" Foreground="#CBD5E1" Margin="0,12,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- ==================== PAGE 3: GAME LIBRARY ==================== -->
+                        <Grid Margin="20,14,20,16" Visibility="{Binding IsGameLibraryPage, Converter={StaticResource BoolToVis}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Margin="0,0,0,14">
+                                <TextBlock Text="Game Library" FontSize="24" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock Text="Индивидуальные профили игр, трансляторы DXVK / VKD3D-Proton и параметры AMD FSR 1.0"
+                                           FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <Border Background="#0C131F" BorderBrush="#1B283C" BorderThickness="1" CornerRadius="12" Padding="14">
+                                <ItemsControl ItemsSource="{Binding Games}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#111B2B" BorderBrush="#1E2E46" BorderThickness="1" CornerRadius="8" Padding="14,11" Margin="0,0,0,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="1.4*" />
+                                                        <ColumnDefinition Width="1.1*" />
+                                                        <ColumnDefinition Width="1.5*" />
+                                                        <ColumnDefinition Width="1.2*" />
+                                                        <ColumnDefinition Width="0.7*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Api}" FontSize="12" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="2" Text="{Binding Profile}" FontSize="12" Foreground="#CBD5E1" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="3" Text="{Binding FsrMode}" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="4" Text="{Binding AvgFps}" FontSize="13" FontWeight="Bold" Foreground="#34D399" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </Grid>
+
+                        <!-- ==================== PAGE 4: PERFORMANCE LAB ==================== -->
+                        <Grid Margin="20,14,20,16" Visibility="{Binding IsPerformanceLabPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="Performance Lab" FontSize="24" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock Text="Бенчмарк пропускной способности PCIe, Ping-Pong Staging и сравнительное тестирование Dual Render"
+                                           FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,16" />
+                                <Border Background="#0C131F" BorderBrush="#1B283C" BorderThickness="1" CornerRadius="12" Padding="16">
+                                    <ItemsControl ItemsSource="{Binding BenchmarkRows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#111B2B" BorderBrush="#1E2E46" BorderThickness="1" CornerRadius="8" Padding="14,11" Margin="0,0,0,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="90" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="110" />
+                                                            <ColumnDefinition Width="100" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding BlockSize}" FontSize="13" FontWeight="Bold" Foreground="#FFFFFF" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Route}" FontSize="12" Foreground="#94A3B8" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding Bandwidth}" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right" />
+                                                        <TextBlock Grid.Column="3" Text="{Binding Latency}" FontSize="12.5" FontWeight="SemiBold" Foreground="#34D399" HorizontalAlignment="Right" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- ==================== PAGE 5: VRAM MANAGER ==================== -->
+                        <Grid Margin="20,14,20,16" Visibility="{Binding IsVramManagerPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="VRAM Manager" FontSize="24" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock Text="Интеллектуальное управление двумя независимыми физическими пулами VRAM (Local-First + Pool Spillover)"
+                                           FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,16" />
+                                <Border Background="#0C131F" BorderBrush="#1B283C" BorderThickness="1" CornerRadius="12" Padding="16">
+                                    <ItemsControl ItemsSource="{Binding VramCatalog}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#111B2B" BorderBrush="#1E2E46" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="1.8*" />
+                                                            <ColumnDefinition Width="1.0*" />
+                                                            <ColumnDefinition Width="0.8*" />
+                                                            <ColumnDefinition Width="1.3*" />
+                                                            <ColumnDefinition Width="1.0*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding ResourceName}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Format}" FontSize="12" Foreground="#94A3B8" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding SizeMb}" FontSize="12.5" FontWeight="Bold" Foreground="#38BDF8" />
+                                                        <TextBlock Grid.Column="3" Text="{Binding Pool}" FontSize="12" Foreground="#CBD5E1" />
+                                                        <TextBlock Grid.Column="4" Text="{Binding Priority}" FontSize="12" Foreground="#34D399" HorizontalAlignment="Right" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- ==================== PAGE 6: RUNTIME MONITOR ==================== -->
+                        <Grid Margin="20,14,20,16" Visibility="{Binding IsRuntimeMonitorPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="Runtime Monitor" FontSize="24" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock Text="Телеметрия CrossFireCore, состояние Named Pipe IPC и диагностика Vulkan Implicit Layer"
+                                           FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,16" />
+                                <Border Background="#0C131F" BorderBrush="#1B283C" BorderThickness="1" CornerRadius="12" Padding="18">
+                                    <StackPanel>
+                                        <TextBlock Text="● CrossFireCore IPC: Подключён (\\.\pipe\CrossFireRebornCore)" FontSize="13.5" FontWeight="SemiBold" Foreground="#34D399" Margin="0,0,0,8" />
+                                        <TextBlock Text="● Vulkan Implicit Layer (VK_LAYER_CROSSFIRE_REBORN): Активен • Anti-TDR Watchdog: 280 мс (0 срабатываний)" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                                        <TextBlock Text="● Межъядерная синхронизация: 0.36 мс • Ping-Pong Staging: 2×4 МБ готовы" FontSize="12.5" Foreground="#94A3B8" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- ==================== PAGE 7: SETTINGS ==================== -->
+                        <Grid Margin="20,14,20,16" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="Settings" FontSize="24" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                <TextBlock Text="Глобальные параметры планировщика Multi-GPU, кэша текстур, уведомлений и системного трея"
+                                           FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,16" />
+                                <Border Background="#0C131F" BorderBrush="#1B283C" BorderThickness="1" CornerRadius="12" Padding="18" Width="520" HorizontalAlignment="Left">
+                                    <StackPanel>
+                                        <TextBlock Text="Профиль по умолчанию при старте игр" FontSize="13.5" FontWeight="SemiBold" Foreground="#F4F7FC" Margin="0,0,0,8" />
+                                        <ComboBox Style="{StaticResource DarkComboBoxStyle}"
+                                                  ItemsSource="{Binding Profiles}"
+                                                  SelectedItem="{Binding SelectedProfile, Mode=TwoWay}" />
+                                        <TextBlock Text="Все выпадающие списки и диалоги используют единую тёмную палитру без светлых системных окон."
+                                                   FontSize="11.5" Foreground="#8E9BAE" Margin="0,10,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+
+                    <!-- ==================== STATUS BAR (content column only, like the reference) ==================== -->
+                    <Border Grid.Row="2" Style="{StaticResource CardBorder}" Height="46" VerticalAlignment="Top" Margin="15,0,12,0">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0">
+                                <Ellipse Width="18" Height="18" Stroke="{Binding TopRuntimeBrush}" StrokeThickness="2.4" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <TextBlock Text="{Binding BottomRuntimeStatus}" Style="{StaticResource StatusText}" />
+                                <Border Width="1" Height="22" Background="#25344B" Margin="30,0" />
+                                <TextBlock Text="{Binding BottomApiText}" Style="{StaticResource StatusText}" />
+                                <Border Width="1" Height="22" Background="#25344B" Margin="30,0" />
+                                <TextBlock Text="{Binding BottomGameText}" Style="{StaticResource StatusText}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,66,0">
+                                <Path Data="{StaticResource IconArrowsTransfer}" Stroke="#B4C0D0" StrokeThickness="1.7" Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <TextBlock Text="{Binding BottomTransferText}" Style="{StaticResource StatusText}" />
+                                <Border Width="1" Height="22" Background="#25344B" Margin="24,0" />
+                                <Path Data="{StaticResource IconGpuChip}" Stroke="#B4C0D0" StrokeThickness="1.5" Width="24" Height="24" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <TextBlock Text="Суммарная VRAM: " Style="{StaticResource StatusText}" />
+                                <TextBlock Text="{Binding BottomVramText}" Style="{StaticResource StatusText}" FontWeight="SemiBold" Foreground="#F4F7FC" />
+                            </StackPanel>
+                            <Path Data="M 0,7 L 8,0 L 16,7" Stroke="#A7B4C6" StrokeThickness="1.8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Viewbox>
+    </Border>
+</Window>

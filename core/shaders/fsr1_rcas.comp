@@ -1,0 +1,41 @@
+// FSR 1.0 RCAS (Robust Contrast-Adaptive Sharpening) - compute port of AMD FidelityFX ffx_fsr1.h (MIT).
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer SrcBuf { uint src[]; };
+layout(set = 0, binding = 1) writeonly buffer DstBuf { uint dst[]; };
+layout(push_constant) uniform PC {
+    uint dstW, dstH, srcW, srcH, yOff, frame, iters;
+    float sharp; // 0..1, 1 = sharpest
+} pc;
+
+const float RCAS_LIMIT = 0.25 - 1.0 / 16.0;
+
+vec3 fetch(ivec2 p) {
+    p = clamp(p, ivec2(0), ivec2(int(pc.dstW) - 1, int(pc.dstH) - 1));
+    uint v = src[uint(p.y) * pc.dstW + uint(p.x)];
+    return vec3(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u)) * (1.0 / 255.0);
+}
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.dstW || gid.y >= pc.dstH) return;
+    ivec2 p = ivec2(gid);
+
+    vec3 b = fetch(p + ivec2(0, -1));
+    vec3 d = fetch(p + ivec2(-1, 0));
+    vec3 e = fetch(p);
+    vec3 f = fetch(p + ivec2(1, 0));
+    vec3 h = fetch(p + ivec2(0, 1));
+
+    vec3 mn4 = min(min(b, d), min(f, h));
+    vec3 mx4 = max(max(b, d), max(f, h));
+    vec3 hitMin = mn4 / (4.0 * mx4 + 1e-5);
+    vec3 hitMax = (1.0 - mx4) / (4.0 * mn4 - 4.0 - 1e-5);
+    vec3 lobeV = max(-hitMin, hitMax);
+    float lobe = max(-RCAS_LIMIT, min(max(lobeV.r, max(lobeV.g, lobeV.b)), 0.0));
+    lobe *= exp2(-(1.0 - clamp(pc.sharp, 0.0, 1.0)) * 2.0);
+    float rcpL = 1.0 / (4.0 * lobe + 1.0);
+    vec3 pix = clamp((lobe * (b + d + f + h) + e) * rcpL, 0.0, 1.0);
+    uvec3 q = uvec3(pix * 255.0 + 0.5);
+    dst[gid.y * pc.dstW + gid.x] = q.r | (q.g << 8) | (q.b << 16) | 0xFF000000u;
+}

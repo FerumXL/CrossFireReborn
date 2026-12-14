@@ -1,0 +1,164 @@
+<UserControl x:Class="CrossFireControlCenter.Views.GpuManagerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,14,20,20">
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                    <TextBlock Text="Видеокарты" Style="{StaticResource PageTitleTextStyle}" />
+                    <TextBlock Text="Обнаруженные видеокарты (DXGI + Vulkan + PCIe), назначение основной/вспомогательной роли и возможности Multi-GPU"
+                               Style="{StaticResource PageSubtitleTextStyle}" Margin="0,3,0,0" />
+                </StackPanel>
+                <Button Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Style="{StaticResource ActionButtonStyle}"
+                        Command="{Binding RescanHardwareCommand}"
+                        MinWidth="200" Padding="14,0" HorizontalContentAlignment="Center">
+                    <TextBlock Text="⟳  Пересканировать GPU" />
+                </Button>
+            </Grid>
+
+            <!-- Multi-GPU Capabilities Summary Card -->
+            <Border Style="{StaticResource PanelCardStyle}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="1.6*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Vulkan Runtime" Foreground="#94A3B8" FontSize="11.5" />
+                        <TextBlock Text="{Binding MultiGpuCaps.VulkanRuntimeDisplay, Mode=OneWay, FallbackValue='Н/Д'}" Foreground="#38BDF8" FontSize="15" FontWeight="Bold" Margin="0,3,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="Vulkan Device Groups" Foreground="#94A3B8" FontSize="11.5" />
+                        <TextBlock Text="{Binding MultiGpuCaps.VulkanDeviceGroupCount, Mode=OneWay, FallbackValue=0}" Foreground="#F8FAFC" FontSize="15" FontWeight="Bold" Margin="0,3,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="DirectX 12 API" Foreground="#94A3B8" FontSize="11.5" />
+                        <TextBlock Text="{Binding MultiGpuCaps.D3d12Display, Mode=OneWay, FallbackValue='Н/Д'}" Foreground="#22C55E" FontSize="15" FontWeight="Bold" Margin="0,3,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3">
+                        <TextBlock Text="Статус P2P / Multi-GPU" Foreground="#94A3B8" FontSize="11.5" />
+                        <TextBlock Text="{Binding MultiGpuCaps.P2pStatusReason}" Foreground="#E2E8F0" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Role Assignment Panel -->
+            <Border Style="{StaticResource PanelCardStyle}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Ведущая видеокарта (GPU 0 — Primary)" Foreground="#38BDF8" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <ComboBox ItemsSource="{Binding DetectedGpus}" SelectedItem="{Binding SelectedPrimaryOption}" DisplayMemberPath="Name" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Вспомогательная видеокарта (GPU 1 — Secondary)" Foreground="#FB7185" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <ComboBox ItemsSource="{Binding DetectedGpus}" SelectedItem="{Binding SelectedSecondaryOption}" DisplayMemberPath="Name" />
+                    </StackPanel>
+
+                    <Button Grid.Column="4"
+                            VerticalAlignment="Bottom"
+                            Style="{StaticResource GreenActionButtonStyle}"
+                            Command="{Binding ApplyGpuRolesCommand}"
+                            Width="160"
+                            HorizontalContentAlignment="Center"
+                            Content="Применить роли" />
+                </Grid>
+            </Border>
+
+            <!-- Detailed Hardware Cards for Each Detected GPU -->
+            <ItemsControl ItemsSource="{Binding DetectedGpus}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource PanelCardStyle}" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" Foreground="#FFFFFF" FontSize="17" FontWeight="Bold" />
+                                        <TextBlock Text="{Binding SubtitleDisplay}" Foreground="#94A3B8" FontSize="12" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
+                                        <Button Content="Сделать Primary"
+                                                Style="{StaticResource ActionButtonStyle}"
+                                                Height="28" Padding="10,0" FontSize="11" Margin="0,0,6,0"
+                                                Command="{Binding DataContext.SetGpuAsPrimaryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" />
+                                        <Button Content="Сделать Secondary"
+                                                Style="{StaticResource ActionButtonStyle}"
+                                                Height="28" Padding="10,0" FontSize="11" Margin="0,0,10,0"
+                                                Command="{Binding DataContext.SetGpuAsSecondaryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" />
+                                        <Border VerticalAlignment="Center" Background="#1E293B" CornerRadius="10" Padding="10,4" BorderBrush="#3B82F6" BorderThickness="1">
+                                            <TextBlock Text="{Binding Role}" Foreground="#38BDF8" FontWeight="SemiBold" FontSize="12" />
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Grid.Row="1">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="PCI IDs / LUID" Foreground="#64748B" FontSize="11" />
+                                        <TextBlock Text="{Binding PciIdsDisplay}" Foreground="#E2E8F0" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Luid}" Foreground="#94A3B8" FontSize="11" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="PCIe шина и линк" Foreground="#64748B" FontSize="11" />
+                                        <TextBlock Text="{Binding Pcie.LinkDisplay}" Foreground="#E2E8F0" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Pcie.BusLocationDisplay}" Foreground="#94A3B8" FontSize="11" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Драйвер / Дисплеи" Foreground="#64748B" FontSize="11" />
+                                        <TextBlock Text="{Binding DriverVersion}" Foreground="#E2E8F0" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Foreground="#94A3B8" FontSize="11">
+                                            <Run Text="Подключено дисплеев: " /><Run Text="{Binding AttachedDisplayCount, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="3">
+                                        <TextBlock Text="Vulkan / Очереди" Foreground="#64748B" FontSize="11" />
+                                        <TextBlock Text="{Binding VulkanSummary}" Foreground="#38BDF8" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Foreground="#94A3B8" FontSize="11">
+                                            <Run Text="Gfx:" /><Run Text="{Binding Vulkan.GraphicsQueueCount, Mode=OneWay}" />
+                                            <Run Text="  Comp:" /><Run Text="{Binding Vulkan.ComputeQueueCount, Mode=OneWay}" />
+                                            <Run Text="  Xfer:" /><Run Text="{Binding Vulkan.TransferQueueCount, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Grid.Row="2"
+                                           Text="{Binding Notes}"
+                                           Foreground="#F59E0B"
+                                           FontSize="11.5"
+                                           Margin="0,8,0,0" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

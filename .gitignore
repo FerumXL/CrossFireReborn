@@ -1,0 +1,20 @@
+# build output
+bin/
+obj/
+build/
+core/build/
+.vs/
+*.pdb
+# toolchain and downloaded tools (restore separately)
+.toolchain/
+tools/glslang/
+# local binaries (publish them as release assets, not in git)
+/*.exe
+/*.dll
+# editor / agent
+.agents/
+
+# large / downloadable
+ui/_backup_*.zip
+tools/dxvk/
+tools/vkd3d/

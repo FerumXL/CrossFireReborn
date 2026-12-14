@@ -1,0 +1,92 @@
+<UserControl x:Class="CrossFireControlCenter.Views.GameLibraryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="20,14,20,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                <TextBlock Text="Библиотека игр" Style="{StaticResource PageTitleTextStyle}" />
+                <TextBlock Text="Локальные профили игр и приложений (SQLite) с привязкой режимов Dual Assist и AMD FSR 1.0"
+                           Style="{StaticResource PageSubtitleTextStyle}" Margin="0,3,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Style="{StaticResource ActionButtonStyle}" Command="{Binding DownloadOrUpdateDxvkCommand}" MinWidth="138" Padding="12,0" HorizontalContentAlignment="Center" Margin="0,0,10,0" Content="Обновить DXVK" ToolTip="Автоматически скачать и распаковать последний релиз DXVK (x64) с GitHub в tools\dxvk" />
+                <Button Style="{StaticResource ActionButtonStyle}" Command="{Binding ScanGamesCommand}" MinWidth="150" Padding="12,0" HorizontalContentAlignment="Center" Margin="0,0,10,0" Content="Сканировать Steam" />
+                <Button Style="{StaticResource GreenActionButtonStyle}" Command="{Binding AddGameProfileCommand}" MinWidth="145" Padding="12,0" HorizontalContentAlignment="Center" Content="+ Добавить .exe" />
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" Background="#193B82F6" BorderBrush="#4D3B82F6" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+            <TextBlock Text="Профили игр и приложений сохраняются в локальной базе SQLite. При запуске поддерживаемого профиля применяются выбранный режим Dual Assist и параметры памяти."
+                       Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" />
+        </Border>
+
+        <DataGrid Grid.Row="2" ItemsSource="{Binding GameProfiles}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Название" Binding="{Binding Name}" Width="180" />
+                <DataGridTextColumn Header="Режим" Binding="{Binding AssistMode}" Width="145" />
+                <DataGridTextColumn Header="FSR 1 / RCAS" Binding="{Binding FsrRcasDisplay}" Width="135" />
+                <DataGridTextColumn Header="Разрешение" Binding="{Binding TargetResolution}" Width="105" />
+                <DataGridTemplateColumn Header="Путь к .exe" Width="*">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding ExecutablePath, Mode=OneWay}"
+                                       FontFamily="{StaticResource HudNumberFont}"
+                                       FontSize="11.5"
+                                       Foreground="#CBD5E1"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding ExecutablePath, Mode=OneWay}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,16,0" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Действия" Width="Auto" MinWidth="265">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,8,0">
+                                <Button Content="DXVK"
+                                        ToolTip="Подключить DXVK (DX9/10/11 → Vulkan) в папку игры с бэкапом"
+                                        Style="{StaticResource ActionButtonStyle}"
+                                        Height="26" Padding="8,0" Margin="0,0,4,0" FontSize="11"
+                                        HorizontalContentAlignment="Center"
+                                        Command="{Binding DataContext.InstallDxvkForGameCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}" />
+                                <Button Content="VKD3D"
+                                        ToolTip="Подключить VKD3D-Proton (DX12 → Vulkan) в папку игры с бэкапом"
+                                        Style="{StaticResource ActionButtonStyle}"
+                                        Height="26" Padding="8,0" Margin="0,0,4,0" FontSize="11"
+                                        HorizontalContentAlignment="Center"
+                                        Command="{Binding DataContext.InstallVkd3dForGameCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}" />
+                                <Button Content="Откат"
+                                        ToolTip="Удалить DXVK/VKD3D и восстановить оригинальные DLL"
+                                        Style="{StaticResource ActionButtonStyle}"
+                                        Height="26" Padding="8,0" Margin="0,0,4,0" FontSize="11"
+                                        HorizontalContentAlignment="Center"
+                                        Command="{Binding DataContext.UninstallTranslatorForGameCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}" />
+                                <Button Content="✕"
+                                        ToolTip="Удалить игру из библиотеки"
+                                        Style="{StaticResource ActionButtonStyle}"
+                                        Height="26" MinWidth="28" Padding="6,0" FontSize="11"
+                                        HorizontalContentAlignment="Center"
+                                        Command="{Binding DataContext.DeleteGameProfileCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+    </Grid>
+</UserControl>

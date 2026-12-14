@@ -1,0 +1,490 @@
+<UserControl x:Class="CrossFireControlCenter.Views.VramManagerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="20,14,20,20">
+
+            <!-- Header Row (2-column Grid so right badge NEVER overlaps title!) -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                    <TextBlock Text="Управление памятью (VRAM)" Style="{StaticResource PageTitleTextStyle}" />
+                    <TextBlock Text="Независимое управление физическими пулами видеопамяти • Принцип Local-first (без фиктивного объединения)"
+                               Style="{StaticResource PageSubtitleTextStyle}" Margin="0,3,0,0" />
+                </StackPanel>
+
+                <Border Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Background="#151E2B" BorderBrush="#293548" BorderThickness="1"
+                        CornerRadius="6" Padding="12,6">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Fill="#35CFFF" Margin="0,0,8,0" />
+                        <TextBlock Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold">
+                            <Run Text="{Binding VramSummary.PlacementPolicy, Mode=OneWay, FallbackValue='Local-First Dual Pool (Phase 2)'}" />
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Independent Physical GPU Pools (GPU 0 Primary & GPU 1 Secondary) -->
+            <ItemsControl ItemsSource="{Binding VramPools}" Margin="0,0,0,6">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Columns="2" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="#151E2B" BorderThickness="1" CornerRadius="10" Padding="16,14" Margin="0,0,10,10">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="BorderBrush" Value="#2583F5" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPrimary}" Value="False">
+                                            <Setter Property="BorderBrush" Value="#E83E58" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <!-- Pool Header -->
+                                <Grid Grid.Row="0" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                            <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Fill" Value="#2583F5" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsPrimary}" Value="False">
+                                                                <Setter Property="Fill" Value="#E83E58" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding RoleBadge, Mode=OneWay}" FontSize="11.5" FontWeight="Bold" Foreground="#929EAF" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding GpuName, Mode=OneWay}" Foreground="#F0F3FA" FontSize="15" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding PoolTypeLabel, Mode=OneWay}" Foreground="#929EAF" FontSize="11" Margin="0,2,0,0" />
+                                    </StackPanel>
+
+                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top"
+                                            Background="#111927" BorderBrush="#293548" BorderThickness="1"
+                                            CornerRadius="6" Padding="9,4"
+                                            ToolTip="Нагрузка на видеопамять этой карты. Если она превышает 78%, редкие текстуры автоматически переносятся на вторую карту или в ОЗУ.">
+                                        <StackPanel>
+                                            <TextBlock Text="НАГРУЗКА НА ПАМЯТЬ" FontSize="9.5" Foreground="#929EAF" HorizontalAlignment="Right" />
+                                            <TextBlock FontFamily="{StaticResource HudNumberFont}" FontSize="15" FontWeight="Bold" HorizontalAlignment="Right"
+                                                       Text="{Binding PressurePercent, Mode=OneWay, StringFormat={}{0:F1}%}"
+                                                       Foreground="{Binding PressureColorHex, Mode=OneWay}" />
+                                            <TextBlock FontSize="10" HorizontalAlignment="Right"
+                                                       Text="{Binding PressureHumanStatus, Mode=OneWay}"
+                                                       Foreground="{Binding PressureColorHex, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- Pressure Progress Bar -->
+                                <ProgressBar Grid.Row="1"
+                                             Height="10"
+                                             Value="{Binding PressurePercent, Mode=OneWay}"
+                                             Maximum="100"
+                                             Margin="0,0,0,12">
+                                    <ProgressBar.Style>
+                                        <Style TargetType="ProgressBar" BasedOn="{StaticResource NeonPillProgressBar}">
+                                            <Setter Property="Foreground" Value="{StaticResource Gpu0BarGradient}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPrimary}" Value="False">
+                                                    <Setter Property="Foreground" Value="{StaticResource Gpu1BarGradient}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ProgressBar.Style>
+                                </ProgressBar>
+
+                                <!-- 5 Exact Metrics -->
+                                <Grid Grid.Row="2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="OS Budget" Foreground="#929EAF" FontSize="10.5" />
+                                        <TextBlock Text="{Binding BudgetGb, Mode=OneWay, StringFormat={}{0:F2} ГБ}"
+                                                   FontFamily="{StaticResource HudNumberFont}" Foreground="#F0F3FA" FontSize="12.5" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="OS Usage" Foreground="#929EAF" FontSize="10.5" />
+                                        <TextBlock Text="{Binding UsageGb, Mode=OneWay, StringFormat={}{0:F2} ГБ}"
+                                                   FontFamily="{StaticResource HudNumberFont}" Foreground="#F0F3FA" FontSize="12.5" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Active Tracked" Foreground="#929EAF" FontSize="10.5" />
+                                        <TextBlock Text="{Binding TrackedActiveMb, Mode=OneWay, StringFormat={}{0:F0} МБ}"
+                                                   FontFamily="{StaticResource HudNumberFont}" Foreground="#35CFFF" FontSize="12.5" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="3">
+                                        <TextBlock Text="Cold Cache" Foreground="#929EAF" FontSize="10.5" />
+                                        <TextBlock Text="{Binding TrackedColdMb, Mode=OneWay, StringFormat={}{0:F0} МБ}"
+                                                   FontFamily="{StaticResource HudNumberFont}" Foreground="#9657F5" FontSize="12.5" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="Headroom" Foreground="#929EAF" FontSize="10.5" />
+                                        <TextBlock Text="{Binding HeadroomMb, Mode=OneWay, StringFormat={}{0:F0} МБ}"
+                                                   FontFamily="{StaticResource HudNumberFont}" Foreground="#E9AD45" FontSize="12.5" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Row 2: Live Reborn Native Counters + Adaptive Cold Texture Cache Control -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.25*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="1*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Reborn Native Live Telemetry -->
+                <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="REBORN NATIVE — РЕЗИДЕНТНОСТЬ РЕСУРСОВ"
+                                       FontFamily="{StaticResource DisplayFont}" FontSize="12" FontWeight="Bold"
+                                       Foreground="#35CFFF" />
+                            <TextBlock HorizontalAlignment="Right" FontFamily="{StaticResource HudNumberFont}" FontSize="11" Foreground="#929EAF">
+                                <Run Text="Frame #" /><Run Text="{Binding VramSummary.CurrentFrame, Mode=OneWay, FallbackValue=0}" />
+                            </TextBlock>
+                        </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Unique" Foreground="#929EAF" FontSize="11" />
+                                <TextBlock Text="{Binding VramSummary.UniqueResources, Mode=OneWay, FallbackValue=0}"
+                                           FontFamily="{StaticResource HudNumberFont}" Foreground="#F0F3FA" FontSize="18" FontWeight="Bold" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="Duplicated" Foreground="#929EAF" FontSize="11" />
+                                <TextBlock Text="{Binding VramSummary.DuplicatedResources, Mode=OneWay, FallbackValue=0}"
+                                           FontFamily="{StaticResource HudNumberFont}" Foreground="#9657F5" FontSize="18" FontWeight="Bold" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Local Resident" Foreground="#929EAF" FontSize="11" />
+                                <TextBlock Text="{Binding VramSummary.LocalResidentResources, Mode=OneWay, FallbackValue=0}"
+                                           FontFamily="{StaticResource HudNumberFont}" Foreground="#35C982" FontSize="18" FontWeight="Bold" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="3">
+                                <TextBlock Text="Transfers" Foreground="#929EAF" FontSize="11" />
+                                <TextBlock Text="{Binding VramSummary.TotalMigrations, Mode=OneWay, FallbackValue=0}"
+                                           FontFamily="{StaticResource HudNumberFont}" Foreground="#35CFFF" FontSize="18" FontWeight="Bold" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <TextBlock Text="Evictions" Foreground="#929EAF" FontSize="11" />
+                                <TextBlock Text="{Binding VramSummary.TotalEvictions, Mode=OneWay, FallbackValue=0}"
+                                           FontFamily="{StaticResource HudNumberFont}" Foreground="#E9AD45" FontSize="18" FontWeight="Bold" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Adaptive Cold Texture Cache (0 - 1024 MB) -->
+                <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="УМНЫЙ КЭШ РЕДКИХ ТЕКСТУР (0–1024 МБ)"
+                                           FontFamily="{StaticResource DisplayFont}" FontSize="11.5" FontWeight="Bold"
+                                           Foreground="#9657F5" VerticalAlignment="Center" />
+                                <Border Style="{StaticResource HelpBadgeStyle}" Margin="6,0,0,0"
+                                        ToolTip="Ползунок задаёт максимум памяти для хранения редко используемых текстур. При нехватке видеопамяти кэш автоматически сжимается, чтобы не мешать активным ресурсам кадра.">
+                                    <TextBlock Text="?" Foreground="#F0F3FA" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock HorizontalAlignment="Right" FontFamily="{StaticResource HudNumberFont}"
+                                       FontSize="12" FontWeight="Bold" Foreground="#F0F3FA">
+                                <Run Text="Лимит: " /><Run Text="{Binding ColdCacheSliderMb, Mode=OneWay}" /><Run Text=" МБ" />
+                            </TextBlock>
+                        </Grid>
+
+                        <Grid Margin="0,2,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Slider Grid.Column="0"
+                                    Minimum="0" Maximum="1024"
+                                    TickFrequency="64" IsSnapToTickEnabled="True"
+                                    VerticalAlignment="Center"
+                                    Value="{Binding ColdCacheSliderMb, Mode=TwoWay}"
+                                    Margin="0,0,10,0" />
+                            <Button Grid.Column="1" Content="Применить"
+                                    Style="{StaticResource ActionButtonStyle}"
+                                    Height="30" Padding="12,0" FontSize="11.5" HorizontalContentAlignment="Center"
+                                    Command="{Binding ApplyColdCacheSliderCommand}" />
+                        </Grid>
+
+                        <TextBlock Foreground="#929EAF" FontSize="11.5" TextTrimming="CharacterEllipsis">
+                            <Run Text="{Binding ColdCacheSummary, Mode=OneWay}" />
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Phase 4: Adaptive Streaming, Frame Protection, Hysteresis & Dynamic Headroom -->
+            <Border Style="{StaticResource PanelCardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="АДАПТИВНЫЙ СТРИМИНГ И ЗАЩИТА КАДРА (ФАЗА 4)"
+                                       Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource HelpBadgeStyle}" Margin="8,0,0,0"
+                                    ToolTip="Защищает ресурсы активного кадра от выгрузки (Frame Protection), предотвращает циклическую перекачку (Hysteresis), динамически расширяет запас VRAM при скачках и сохраняет базовые мипы (Mip Fallback).">
+                                <TextBlock Text="?" Foreground="#F0F3FA" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+                        <Border HorizontalAlignment="Right" Background="#111927" BorderBrush="#293548" BorderThickness="1" CornerRadius="6" Padding="10,4">
+                            <TextBlock Text="{Binding StreamingMetrics.HysteresisState, Mode=OneWay, FallbackValue='Норма (ожидание)'}"
+                                       Foreground="#35C982" FontSize="11.5" FontWeight="SemiBold" />
+                        </Border>
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Активные потоки" Style="{StaticResource CaptionLabelTextStyle}" />
+                            <TextBlock Text="{Binding StreamingMetrics.ActiveStreams, Mode=OneWay, FallbackValue=0}"
+                                       Style="{StaticResource TechValueTextStyle}" Foreground="#35CFFF" FontSize="15" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Защита кадра (блокировки)" Style="{StaticResource CaptionLabelTextStyle}" />
+                            <TextBlock Text="{Binding StreamingMetrics.FrameProtectionBlocks, Mode=OneWay, FallbackValue=0}"
+                                       Style="{StaticResource TechValueTextStyle}" Foreground="#35C982" FontSize="15" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Динамический запас VRAM" Style="{StaticResource CaptionLabelTextStyle}" />
+                            <TextBlock Text="{Binding StreamingMetrics.DynamicHeadroomDisplay, Mode=OneWay, FallbackValue='10.0% (0 МБ)'}"
+                                       Style="{StaticResource TechValueTextStyle}" Foreground="#E9AD45" FontSize="14" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="3">
+                            <TextBlock Text="Ресурсы в Mip Fallback" Style="{StaticResource CaptionLabelTextStyle}" />
+                            <TextBlock Text="{Binding StreamingMetrics.ActiveMipFallbackResources, Mode=OneWay, FallbackValue=0}"
+                                       Style="{StaticResource TechValueTextStyle}" Foreground="#9657F5" FontSize="15" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="Бюджет стриминга" Style="{StaticResource CaptionLabelTextStyle}" />
+                            <TextBlock Text="{Binding StreamingMetrics.TransferBudgetDisplay, Mode=OneWay, FallbackValue='4.0 МБ/кадр'}"
+                                       Style="{StaticResource TechValueTextStyle}" Foreground="#F0F3FA" FontSize="14" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Interactive Resource Catalog -->
+            <Border Style="{StaticResource PanelCardStyle}">
+                <StackPanel>
+                    <!-- Catalog Header + Filters Row -->
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="КАТАЛОГ РЕСУРСОВ (RESOURCE CATALOG)"
+                                       Style="{StaticResource SectionHeaderTextStyle}"
+                                       Foreground="#F0F3FA" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource HelpBadgeStyle}" Margin="8,0,0,0"
+                                    ToolTip="Список всех отслеживаемых текстур и буферов. Кнопки переноса GPU 0 / GPU 1 / В RAM выполняют реальную передачу через Vulkan TransferEngine с ожиданием VkFence.">
+                                <TextBlock Text="?" Foreground="#F0F3FA" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Filters -->
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ComboBox Width="115" Margin="0,0,8,0"
+                                      ItemsSource="{Binding VramGpuFilterOptions}"
+                                      SelectedItem="{Binding SelectedVramGpuFilter}" />
+                            <ComboBox Width="170"
+                                      ItemsSource="{Binding VramStateFilterOptions}"
+                                      SelectedItem="{Binding SelectedVramStateFilter}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Action Buttons WrapPanel (Zero overlap at 1280x720, 1366x768, 1920x1080!) -->
+                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button Content="+ Тестовая нагрузка"
+                                Style="{StaticResource GreenActionButtonStyle}"
+                                Height="32" Padding="12,0" FontSize="11.5" HorizontalContentAlignment="Center" Margin="0,0,8,6"
+                                ToolTip="Регистрирует реалистичный набор текстур и буферов для проверки Local-first размещения"
+                                Command="{Binding SeedVramWorkloadCommand}" />
+                        <Button Content="+ Тестовая нагрузка"
+                                Style="{StaticResource ActionButtonStyle}"
+                                Height="32" Padding="12,0" FontSize="11.5" HorizontalContentAlignment="Center" Margin="0,0,8,6"
+                                ToolTip="Добавляет тяжёлые ресурсы для имитации высокой нагрузки на память (>78%) и автоматического переноса"
+                                Command="{Binding SeedHighPressureWorkloadCommand}" />
+                        <Button Content="Ребалансировка"
+                                Style="{StaticResource ActionButtonStyle}"
+                                Height="32" Padding="12,0" FontSize="11.5" HorizontalContentAlignment="Center" Margin="0,0,8,6"
+                                ToolTip="Проверяет нагрузку на видеопамять и переносит редкие ресурсы с перегруженной карты на вторую GPU или в ОЗУ (если нагрузка выше 78%)"
+                                Command="{Binding RebalanceVramCommand}" />
+                        <Button Content="Очистить каталог"
+                                Style="{StaticResource ActionButtonStyle}"
+                                Height="32" Padding="12,0" FontSize="11.5" HorizontalContentAlignment="Center" Margin="0,0,8,6"
+                                Command="{Binding ClearVramCatalogCommand}" />
+                    </WrapPanel>
+
+                    <!-- Action Status Line -->
+                    <TextBlock Text="{Binding VramActionStatus, Mode=OneWay}"
+                               Foreground="#929EAF" FontSize="11.5" Margin="0,0,0,8" />
+
+                    <!-- Resource Table -->
+                    <DataGrid ItemsSource="{Binding FilteredVramResources}"
+                              SelectedItem="{Binding SelectedVramResource}"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              CanUserResizeRows="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal"
+                              Background="#111927"
+                              Foreground="#F0F3FA"
+                              RowBackground="#111927"
+                              AlternatingRowBackground="#151E2B"
+                              BorderBrush="#293548"
+                              BorderThickness="1"
+                              HorizontalGridLinesBrush="#1F2B3D"
+                              RowHeight="34"
+                              MinHeight="210"
+                              MaxHeight="340"
+                              FontSize="11.5">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#1B2635" />
+                                <Setter Property="Foreground" Value="#9FB0C4" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter Property="FontSize" Value="11" />
+                                <Setter Property="Padding" Value="8,7" />
+                                <Setter Property="BorderBrush" Value="#293548" />
+                                <Setter Property="BorderThickness" Value="0,0,1,1" />
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="Background" Value="#111927" />
+                                <Style.Triggers>
+                                    <Trigger Property="AlternationIndex" Value="1">
+                                        <Setter Property="Background" Value="#151E2B" />
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="#1D2C42" />
+                                        <Setter Property="Foreground" Value="#FFFFFF" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.CellStyle>
+                            <Style TargetType="DataGridCell">
+                                <Setter Property="Padding" Value="8,4" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="DataGridCell">
+                                            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter VerticalAlignment="Center" />
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </DataGrid.CellStyle>
+
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="Ресурс" Width="*" MinWidth="150">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Name, Mode=OneWay}" TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding Name, Mode=OneWay}" Foreground="#F0F3FA" FontWeight="Medium" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Тип" Binding="{Binding Kind}" Width="Auto" MinWidth="82" />
+                            <DataGridTemplateColumn Header="Формат" Width="100" MinWidth="88">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Format, Mode=OneWay}" FontFamily="{StaticResource HudNumberFont}" FontSize="11"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Format, Mode=OneWay}" Foreground="#CBD5E1" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Размер" Binding="{Binding SizeDisplay}" Width="Auto" MinWidth="74" />
+                            <DataGridTextColumn Header="GPU" Binding="{Binding AssignedGpuDisplay}" Width="Auto" MinWidth="68" />
+                            <DataGridTemplateColumn Header="Состояние" Width="Auto" MinWidth="128">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding ResidencyDisplay, Mode=OneWay}"
+                                                   Foreground="{Binding ResidencyColorHex, Mode=OneWay}"
+                                                   FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Приоритет" Binding="{Binding PriorityDisplay}" Width="Auto" MinWidth="92" />
+                            <DataGridTemplateColumn Header="Действия" Width="172" MinWidth="168">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="GPU 0" Height="24" Padding="6,0" FontSize="10.5" Margin="0,0,4,0"
+                                                    HorizontalContentAlignment="Center"
+                                                    Style="{StaticResource ActionButtonStyle}"
+                                                    Command="{Binding DataContext.MigrateResourceToPrimaryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Content="GPU 1" Height="24" Padding="6,0" FontSize="10.5" Margin="0,0,4,0"
+                                                    HorizontalContentAlignment="Center"
+                                                    Style="{StaticResource ActionButtonStyle}"
+                                                    IsEnabled="{Binding DataContext.HasSecondaryGpu, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.MigrateResourceToSecondaryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Content="В RAM" Height="24" Padding="6,0" FontSize="10.5"
+                                                    HorizontalContentAlignment="Center"
+                                                    Style="{StaticResource ActionButtonStyle}"
+                                                    Command="{Binding DataContext.EvictResourceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

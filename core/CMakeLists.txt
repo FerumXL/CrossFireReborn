@@ -1,0 +1,175 @@
+cmake_minimum_required(VERSION 3.24)
+project(CrossFireCore VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options(/W4 /utf-8 /EHsc /bigobj)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE SPDLOG_WCHAR_FILENAMES)
+elseif(MINGW)
+    add_compile_options(-Wall -Wextra -Wno-unknown-pragmas -Wno-missing-field-initializers -Wno-cast-function-type)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00 SPDLOG_WCHAR_FILENAMES)
+endif()
+
+include(FetchContent)
+
+# spdlog for structured logging
+FetchContent_Declare(
+    spdlog
+    GIT_REPOSITORY https://github.com/gabime/spdlog.git
+    GIT_TAG v1.14.1
+    GIT_SHALLOW TRUE
+)
+set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(SPDLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+
+# nlohmann/json for IPC protocol & serialization
+FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.11.3
+    GIT_SHALLOW TRUE
+)
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+
+# Khronos Vulkan-Headers (header-only; vulkan-1.dll is loaded dynamically at runtime)
+FetchContent_Declare(
+    vulkan_headers
+    GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+    GIT_TAG v1.3.290
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(spdlog nlohmann_json vulkan_headers)
+
+add_library(cfr_core STATIC
+    src/common/Logger.cpp
+    src/hardware/VulkanProbe.cpp
+    src/hardware/HardwareManager.cpp
+    src/monitor/AdlSensorProvider.cpp
+    src/monitor/NvmlSensorProvider.cpp
+    src/monitor/GameFpsMonitor.cpp
+    src/monitor/GpuMonitor.cpp
+    src/vram/ResourceCatalog.cpp
+    src/vram/ResidencyManager.cpp
+    src/vram/ResourcePlacementEngine.cpp
+    src/vram/AdaptiveColdTextureCache.cpp
+    src/vram/BasicVramManager.cpp
+    src/transfer/VulkanContext.cpp
+    src/transfer/P2PProbe.cpp
+    src/transfer/StagingBufferPool.cpp
+    src/transfer/TransferEngine.cpp
+    src/transfer/TransferBenchmark.cpp
+    src/streaming/StreamingEngine.cpp
+    src/assist/DualAssistEngine.cpp
+    src/render/ComputePipelineHelper.cpp
+    src/render/Fsr1Upscaler.cpp
+    src/render/PreviewWindow.cpp
+    src/render/TestRenderer.cpp
+    src/scheduler/FramePacer.cpp
+    src/scheduler/AdaptiveMultiGpuScheduler.cpp
+    src/diagnostics/DiagnosticsRunner.cpp
+    src/ipc/NamedPipeServer.cpp
+)
+
+target_include_directories(cfr_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_link_libraries(cfr_core PUBLIC
+    spdlog::spdlog
+    nlohmann_json::nlohmann_json
+    Vulkan::Headers
+    dxgi
+    pdh
+    psapi
+    setupapi
+    cfgmgr32
+    ole32
+    uuid
+)
+
+add_executable(CrossFireCore
+    src/main.cpp
+)
+target_link_libraries(CrossFireCore PRIVATE cfr_core)
+
+add_executable(CrossFireCoreTests
+    tests/core_self_test.cpp
+)
+target_link_libraries(CrossFireCoreTests PRIVATE cfr_core)
+
+add_executable(CrossFireVramTests
+    tests/vram_phase2_test.cpp
+)
+target_link_libraries(CrossFireVramTests PRIVATE cfr_core)
+
+add_executable(CrossFireTransferTests
+    tests/transfer_phase3_test.cpp
+)
+target_link_libraries(CrossFireTransferTests PRIVATE cfr_core)
+
+add_executable(CrossFireStreamingTests
+    tests/streaming_phase4_test.cpp
+)
+target_link_libraries(CrossFireStreamingTests PRIVATE cfr_core)
+
+add_executable(CrossFireAssistTests
+    tests/assist_phase5_test.cpp
+)
+target_link_libraries(CrossFireAssistTests PRIVATE cfr_core)
+
+add_executable(CrossFireRenderTests
+    tests/render_phase6_test.cpp
+)
+target_link_libraries(CrossFireRenderTests PRIVATE cfr_core)
+
+add_executable(CrossFirePhase7Tests
+    tests/testing_phase7_test.cpp
+)
+target_link_libraries(CrossFirePhase7Tests PRIVATE cfr_core)
+
+add_executable(CrossFireSchedulerTests
+    tests/scheduler_phase8_test.cpp
+)
+target_link_libraries(CrossFireSchedulerTests PRIVATE cfr_core)
+
+# Native Vulkan 1.1/1.2 Implicit Layer DLL (standalone, zero external MinGW runtime DLLs)
+add_library(CrossFireVulkanLayer SHARED
+    layer/CrossFireVulkanLayer.cpp
+    layer/CrossFireVulkanLayer.def
+)
+set_target_properties(CrossFireVulkanLayer PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "CrossFireVulkanLayer"
+)
+target_link_libraries(CrossFireVulkanLayer PRIVATE
+    Vulkan::Headers
+    nlohmann_json::nlohmann_json
+)
+add_custom_command(TARGET CrossFireVulkanLayer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/layer/VK_LAYER_CROSSFIRE_REBORN.json"
+        "$<TARGET_FILE_DIR:CrossFireVulkanLayer>/VK_LAYER_CROSSFIRE_REBORN.json"
+)
+
+add_executable(CrossFireVulkanLayerTests
+    tests/vulkan_layer_test.cpp
+)
+target_link_libraries(CrossFireVulkanLayerTests PRIVATE cfr_core)
+
+if(MINGW)
+    target_link_options(CrossFireVulkanLayer PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    target_link_options(CrossFireCore PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireCoreTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireVramTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireTransferTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireStreamingTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireAssistTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireRenderTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFirePhase7Tests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireSchedulerTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireVulkanLayerTests PRIVATE -static -static-libgcc -static-libstdc++)
+endif()

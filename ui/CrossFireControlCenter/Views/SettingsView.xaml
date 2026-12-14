@@ -1,0 +1,191 @@
+<UserControl x:Class="CrossFireControlCenter.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="20,14,20,24">
+
+            <!-- Header -->
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                    <TextBlock Text="Настройки" Style="{StaticResource PageTitleTextStyle}" />
+                    <TextBlock Text="Управление профилями Dual Assist, параметрами памяти, мониторингом и базой данных (сохраняется в SQLite)"
+                               Style="{StaticResource PageSubtitleTextStyle}" Margin="0,3,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource ActionButtonStyle}"
+                            Command="{Binding ResetSettingsToDefaultCommand}"
+                            Height="34" Padding="14,0" Margin="0,0,10,0"
+                            HorizontalContentAlignment="Center"
+                            Content="Сбросить к заводским" />
+                    <Button Style="{StaticResource GreenActionButtonStyle}"
+                            Command="{Binding SaveSettingsCommand}"
+                            Height="34" Padding="16,0"
+                            HorizontalContentAlignment="Center"
+                            Content="Сохранить и применить" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 2-Column Adaptive Grid of 4 Logical 3D Cards -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="14" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Card 1: Profile & Dual Assist Mode -->
+                <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <TextBlock Text="Режим работы и профиль" Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource HelpBadgeStyle}" Margin="8,0,0,0"
+                                    ToolTip="Определяет, как вторая видеокарта (GPU 1) помогает основной (GPU 0). В режиме «Авто» планировщик GpuScheduler сам выбирает оптимальную стратегию.">
+                                <TextBlock Text="?" Foreground="#F0F3FA" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+
+                        <TextBlock Text="Активный профиль по умолчанию" Foreground="#F0F3FA" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <ComboBox ItemsSource="{Binding AvailableProfiles}"
+                                  SelectedItem="{Binding SelectedActiveProfile}"
+                                  Margin="0,0,0,12" />
+
+                        <Border Background="#111927" BorderBrush="#273954" BorderThickness="1" CornerRadius="12" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="Что делает выбранный режим:" Foreground="#35CFFF" FontSize="11" FontWeight="Bold" Margin="0,0,0,4" />
+                                <TextBlock Text="{Binding ActiveProfileDescription, Mode=OneWay}"
+                                           Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Card 2: Memory & Adaptive Streaming -->
+                <Border Grid.Row="0" Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <TextBlock Text="Память и адаптивный стриминг" Style="{StaticResource SectionHeaderTextStyle}" Foreground="#C4B5FD" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource HelpBadgeStyle}" Margin="8,0,0,0"
+                                    ToolTip="Настройка умного кэша редких текстур, порога начала разгрузки VRAM и защит от фризов.">
+                                <TextBlock Text="?" Foreground="#F0F3FA" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+
+                        <Grid Margin="0,0,0,4">
+                            <TextBlock Text="Лимит умного кэша редких текстур" Foreground="#F0F3FA" FontSize="12.5" />
+                            <TextBlock HorizontalAlignment="Right" Style="{StaticResource TechValueTextStyle}" Foreground="#35CFFF">
+                                <Run Text="{Binding ColdCacheMaxMb, Mode=OneWay}" /><Run Text=" МБ" />
+                            </TextBlock>
+                        </Grid>
+                        <Slider Minimum="0" Maximum="1024" TickFrequency="64" IsSnapToTickEnabled="True"
+                                Value="{Binding ColdCacheMaxMb, Mode=TwoWay}" Margin="0,0,0,12" />
+
+                        <Grid Margin="0,0,0,4">
+                            <TextBlock Text="Порог давления VRAM для оптимизации" Foreground="#F0F3FA" FontSize="12.5" />
+                            <TextBlock HorizontalAlignment="Right" Style="{StaticResource TechValueTextStyle}" Foreground="#E9AD45">
+                                <Run Text="{Binding VramPressureThresholdPercent, Mode=OneWay}" /><Run Text="%" />
+                            </TextBlock>
+                        </Grid>
+                        <Slider Minimum="55" Maximum="90" TickFrequency="1" IsSnapToTickEnabled="True"
+                                Value="{Binding VramPressureThresholdPercent, Mode=TwoWay}" Margin="0,0,0,12" />
+
+                        <CheckBox IsChecked="{Binding FrameProtectionEnabled}" Foreground="#E8EDF5" FontSize="12.5" Margin="0,0,0,6">
+                            <TextBlock Text="Защита активного кадра (Frame Protection — не выгружать текущие текстуры)" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding HysteresisEnabled}" Foreground="#E8EDF5" FontSize="12.5">
+                            <TextBlock Text="Гистерезис (защита от циклической перекачки между GPU и ОЗУ)" TextWrapping="Wrap" />
+                        </CheckBox>
+                    </StackPanel>
+                </Border>
+
+                <!-- Card 3: Application & Monitoring -->
+                <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Приложение и мониторинг" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,12" />
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="130" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                <TextBlock Text="Интервал обновления датчиков (мс)" Foreground="#F0F3FA" FontSize="12.5" />
+                                <TextBlock Text="От 250 до 10000 мс (рекомендуется 1000)" Style="{StaticResource CaptionLabelTextStyle}" />
+                            </StackPanel>
+                            <TextBox Grid.Column="1" Text="{Binding PollingIntervalMs, UpdateSourceTrigger=PropertyChanged}"
+                                     FontFamily="{StaticResource HudNumberFont}" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="130" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                <TextBlock Text="Уровень логирования ядра (spdlog)" Foreground="#F0F3FA" FontSize="12.5" />
+                                <TextBlock Text="Применяется мгновенно по Named Pipe" Style="{StaticResource CaptionLabelTextStyle}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" ItemsSource="{Binding LogLevels}" SelectedItem="{Binding SelectedLogLevel}" />
+                        </Grid>
+
+                        <CheckBox IsChecked="{Binding AutoStartRuntime}" Foreground="#E8EDF5" FontSize="12.5" Margin="0,0,0,6"
+                                  Content="Автоматически запускать CrossFireCore при открытии" />
+                        <CheckBox IsChecked="{Binding ShowToastNotifications}" Foreground="#E8EDF5" FontSize="12.5" Margin="0,0,0,6"
+                                  Content="Показывать всплывающие Toast-уведомления о событиях" />
+                        <CheckBox IsChecked="{Binding AutoDetectAnyGame}" Foreground="#E8EDF5" FontSize="12.5" Margin="0,0,0,6"
+                                  Content="Автоматически отслеживать любые игры (не только из библиотеки)" />
+                        <CheckBox IsChecked="{Binding AutoAddDetectedGamesToLibrary}" Foreground="#E8EDF5" FontSize="12.5" Margin="0,0,0,6"
+                                  Content="Автоматически добавлять новые игры в библиотеку" />
+                        <CheckBox IsChecked="{Binding MinimizeToTrayOnClose}" Foreground="#E8EDF5" FontSize="12.5"
+                                  Content="Сворачивать в системный трей при закрытии окна (выход — через иконку в трее)" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Card 4: System & Database -->
+                <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Система и база данных" Style="{StaticResource SectionHeaderTextStyle}" Foreground="#6EE7B7" Margin="0,0,0,12" />
+
+                        <TextBlock Text="Файл локальной базы настроек (SQLite):" Style="{StaticResource CaptionLabelTextStyle}" Margin="0,0,0,4" />
+                        <Border Background="#111927" BorderBrush="#273954" BorderThickness="1" CornerRadius="11" Padding="11,8" Margin="0,0,0,12">
+                            <TextBlock Text="{Binding DatabasePath, Mode=OneWay}"
+                                       FontFamily="{StaticResource HudNumberFont}"
+                                       Foreground="#CBD5E1" FontSize="11.5" TextWrapping="Wrap" />
+                        </Border>
+
+                        <TextBlock Text="Статус сохранения:" Style="{StaticResource CaptionLabelTextStyle}" Margin="0,0,0,2" />
+                        <TextBlock Text="{Binding SettingsSaveStatus, Mode=OneWay, FallbackValue='Изменения синхронизированы'}"
+                                   Foreground="#35C982" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,12" />
+
+                        <TextBlock Text="Все параметры сохраняются локально и автоматически применяются при следующем запуске CrossFire Reborn."
+                                   Style="{StaticResource CaptionLabelTextStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Card 5: Vulkan Implicit Layer (Works in Vulkan games & DX9/10/11 via DXVK without Admin!) -->
+            <Border Style="{StaticResource PanelCardStyle}" Margin="0,14,0,0">
+                <StackPanel>
+                    <Grid Margin="0,0,0,8">
+                        <TextBlock Text="Игровой слой (Vulkan / DXVK)" Style="{StaticResource SectionHeaderTextStyle}" Foreground="#7DD3FC" VerticalAlignment="Center" />
+                        <Border HorizontalAlignment="Right" Background="#111927" BorderBrush="#273954" BorderThickness="1" CornerRadius="10" Padding="10,4">
+                            <TextBlock Text="{Binding VulkanLayerStatusText, Mode=OneWay}" Foreground="#35C982" FontSize="11.5" FontWeight="SemiBold" />
+                        </Border>
+                    </Grid>
+                    <CheckBox IsChecked="{Binding VulkanLayerEnabled}" Foreground="#E8EDF5" FontSize="12.5" Margin="0,0,0,8"
+                              Content="Включить системный слой для игр (HKCU Implicit Layer — без прав администратора)" />
+                    <TextBlock Text="Работает сразу во всех 64-битных Vulkan-играх напрямую и в DX9/DX10/DX11 играх при использовании DXVK. Применяет FSR 1 / RCAS резкость из профиля игры и передаёт точный FPS без задержек."
+                               Style="{StaticResource CaptionLabelTextStyle}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
