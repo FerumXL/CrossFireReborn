@@ -67,6 +67,22 @@ public:
         const ComputePushConstants& pc,
         double& outDurationMs);
 
+    // Custom compute pipelines (same two-storage-buffer interface and push constants as the built-in ones).
+    // Returns a pipeline id >= 0, or -1 on failure.
+    int addCustomPipeline(const uint32_t* spirv, size_t wordCount);
+    bool dispatchCustom(
+        int pipelineId,
+        VkBuffer srcBuffer,
+        uint64_t srcBytes,
+        VkBuffer dstBuffer,
+        uint64_t dstBytes,
+        const ComputePushConstants& pc,
+        uint32_t groupCountX,
+        uint32_t groupCountY,
+        double& outDurationMs);
+    uint64_t maxStorageBufferRange() const { return maxStorageRange_; }
+    uint64_t deviceLocalHeapBytes() const;
+
     bool copyBufferSync(
         VkBuffer srcBuffer,
         uint64_t srcOffset,
@@ -111,6 +127,8 @@ private:
     VkPipeline scenePipeline_ = VK_NULL_HANDLE;
     VkPipeline easuPipeline_ = VK_NULL_HANDLE;
     VkPipeline rcasPipeline_ = VK_NULL_HANDLE;
+    std::vector<VkPipeline> customPipelines_;
+    uint64_t maxStorageRange_ = 0;
 
     mutable std::mutex mutex_;
 

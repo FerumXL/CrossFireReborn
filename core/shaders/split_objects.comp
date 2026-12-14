@@ -1,0 +1,60 @@
+// Split-render test scene: N spheres, each owned by one GPU together with its texture data.
+// dst: 2 words per pixel (color RGBA8, depth as float bits). src: this GPU's texture words.
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer TexBuf { uint tex[]; };
+layout(set = 0, binding = 1) writeonly buffer OutBuf { uint outv[]; };
+layout(push_constant) uniform PC {
+    uint dstW, dstH;
+    uint regionWords;   // texture words per object
+    uint ownersCount;   // 1 = single GPU holds everything, 2 = objects split between two GPUs
+    uint ownerId;       // which owner this GPU is (ignored if ownersCount == 1)
+    uint frame, objects;
+    float unused;
+} pc;
+
+uint hash(uint x) {
+    x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16;
+    return x;
+}
+float h01(uint x) { return float(hash(x) & 0xFFFFu) * (1.0 / 65535.0); }
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.dstW || gid.y >= pc.dstH) return;
+    float u = (float(gid.x) + 0.5) / float(pc.dstW) * 2.0 - 1.0;
+    float v = (float(gid.y) + 0.5) / float(pc.dstH) * 2.0 - 1.0;
+    u *= float(pc.dstW) / float(pc.dstH);
+    vec3 dir = normalize(vec3(u, v, 1.0));
+
+    float bestT = 1.0e30;
+    uint bestColor = 0x00302018u | 0xFF000000u;   // background
+    float ang = float(pc.frame) * 0.02;
+
+    for (uint i = 0u; i < pc.objects; ++i) {
+        if (pc.ownersCount > 1u && (i % pc.ownersCount) != pc.ownerId) continue;
+        vec3 c = vec3((h01(i * 3u + 1u) - 0.5) * 6.0, (h01(i * 3u + 2u) - 0.5) * 3.5, 3.0 + h01(i * 3u + 3u) * 9.0);
+        c.x += sin(ang + float(i)) * 0.4;
+        float r = 0.35 + h01(i * 7u + 5u) * 0.5;
+        float b = dot(dir, c);
+        float disc = b * b - (dot(c, c) - r * r);
+        if (disc < 0.0) continue;
+        float t = b - sqrt(disc);
+        if (t <= 0.0 || t >= bestT) continue;
+        vec3 hit = dir * t - c;                   // surface point relative to center
+        ivec2 q = ivec2(floor((hit.xy / r) * 31.0 + 32.0));
+        uint off = (uint(q.y & 63) * 64u + uint(q.x & 63)) % pc.regionWords;
+        uint local = (pc.ownersCount > 1u) ? (i / pc.ownersCount) : i;
+        uint texel = tex[local * pc.regionWords + off];   // real read from this GPU's own memory
+        float lit = clamp(0.35 + 0.65 * (-hit.z / r), 0.0, 1.0);
+        uint li = uint(lit * 255.0);
+        uint rr = ((texel & 255u) * li) / 255u;
+        uint gg = (((texel >> 8) & 255u) * li) / 255u;
+        uint bb = (((texel >> 16) & 255u) * li) / 255u;
+        bestColor = 0xFF000000u | (bb << 16) | (gg << 8) | rr;
+        bestT = t;
+    }
+    uint idx = (gid.y * pc.dstW + gid.x) * 2u;
+    outv[idx] = bestColor;
+    outv[idx + 1u] = floatBitsToUint(bestT);
+}

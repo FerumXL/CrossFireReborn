@@ -377,6 +377,10 @@ json serializeDualGpuMeasure(const DualGpuMeasureResult& r) {
         {"singleFps", r.singleFps}, {"afrFps", r.afrFps},
         {"scalingPct", r.scalingPct}, {"theoreticalMaxPct", r.theoreticalMaxPct},
         {"efficiencyPct", r.efficiencyPct}, {"goalPct", r.goalPct}, {"goalReached", r.goalReached},
+        {"splitRan", r.splitRan}, {"splitError", r.splitError},
+        {"splitTexGpu0MB", r.splitTexGpu0MB}, {"splitTexGpu1MB", r.splitTexGpu1MB}, {"splitTexSingleMB", r.splitTexSingleMB},
+        {"splitFrameMs", r.splitFrameMs}, {"splitSingleMs", r.splitSingleMs}, {"splitTransferMs", r.splitTransferMs},
+        {"splitMergeMs", r.splitMergeMs}, {"splitGainPct", r.splitGainPct}, {"splitDiffPixels", r.splitDiffPixels},
         {"verdict", r.verdict}, {"reportJsonPath", r.reportJsonPath}, {"reportMarkdownPath", r.reportMarkdownPath}
     };
 }

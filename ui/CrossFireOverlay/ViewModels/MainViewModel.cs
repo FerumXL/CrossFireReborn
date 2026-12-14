@@ -405,6 +405,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     sb.Append($" GPU 1 «{last.Gpu1Name}»: в память {last.Gpu1HostToDeviceGBs:F2} ГБ/с, из памяти {last.Gpu1DeviceToHostGBs:F2} ГБ/с.");
                     sb.Append($" Пересылка кадра 1080p: {last.FrameTransferMs:F1} мс. Single {last.SingleFps:F0} FPS, AFR {last.AfrFps:F0} FPS, прирост {last.ScalingPct:F1}% (предел пары {last.TheoreticalMaxPct:F0}%).");
                 }
+                if (last.SplitRan)
+                    sb.Append($" Раздельный рендер: текстуры {last.SplitTexGpu0MB:F0} + {last.SplitTexGpu1MB:F0} МБ вместо {last.SplitTexSingleMB:F0} МБ, кадр {last.SplitFrameMs:F1} мс против {last.SplitSingleMs:F1} мс, пересылка {last.SplitTransferMs:F1} мс, прирост {last.SplitGainPct:F1}%.");
                 sb.Append(' ').Append(last.Verdict);
                 DualMeasureText = sb.ToString();
                 Notifications.Push(last.GoalReached ? NotificationSeverity.Success : NotificationSeverity.Info,

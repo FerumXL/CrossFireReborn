@@ -388,6 +388,11 @@ bool VulkanComputeRunner::initialize(const VulkanContext& vkCtx, int gpuSlot) {
 
     auto pfnGetInst = vkCtx.getInstanceProcAddr();
     auto pfnGetDev = vkCtx.getDeviceProcAddr();
+    if (auto pfnProps = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(pfnGetInst(vkCtx.instance(), "vkGetPhysicalDeviceProperties"))) {
+        VkPhysicalDeviceProperties pp{};
+        pfnProps(physDev_, &pp);
+        maxStorageRange_ = pp.limits.maxStorageBufferRange;
+    }
     auto pfnGetQProps = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
         pfnGetInst(vkCtx.instance(), "vkGetPhysicalDeviceQueueFamilyProperties"));
     auto pfnCreateDev = reinterpret_cast<PFN_vkCreateDevice>(
@@ -601,6 +606,7 @@ void VulkanComputeRunner::shutdown() {
         if (scenePipeline_ && pfnDestroyPipeline_) pfnDestroyPipeline_(device_, scenePipeline_, nullptr);
         if (easuPipeline_ && pfnDestroyPipeline_) pfnDestroyPipeline_(device_, easuPipeline_, nullptr);
         if (rcasPipeline_ && pfnDestroyPipeline_) pfnDestroyPipeline_(device_, rcasPipeline_, nullptr);
+        for (VkPipeline p : customPipelines_) if (p && pfnDestroyPipeline_) pfnDestroyPipeline_(device_, p, nullptr);
         if (descPool_ && pfnDestroyDescriptorPool_) pfnDestroyDescriptorPool_(device_, descPool_, nullptr);
         if (pipelineLayout_ && pfnDestroyPipelineLayout_) pfnDestroyPipelineLayout_(device_, pipelineLayout_, nullptr);
         if (descSetLayout_ && pfnDestroyDescriptorSetLayout_) pfnDestroyDescriptorSetLayout_(device_, descSetLayout_, nullptr);
@@ -610,6 +616,7 @@ void VulkanComputeRunner::shutdown() {
     scenePipeline_ = VK_NULL_HANDLE;
     easuPipeline_ = VK_NULL_HANDLE;
     rcasPipeline_ = VK_NULL_HANDLE;
+    customPipelines_.clear();
     descPool_ = VK_NULL_HANDLE;
     descSet_ = VK_NULL_HANDLE;
     pipelineLayout_ = VK_NULL_HANDLE;
@@ -788,6 +795,30 @@ bool VulkanComputeRunner::dispatchPipelineInternal(
     pfnDestroyFence_(device_, fence, nullptr);
     pfnFreeCommandBuffers_(device_, cmdPool_, 1, &cmd);
     return (r == VK_SUCCESS);
+}
+
+int VulkanComputeRunner::addCustomPipeline(const uint32_t* spirv, size_t wordCount) {
+    if (!valid_) return -1;
+    std::vector<uint32_t> code(spirv, spirv + wordCount);
+    VkPipeline p = VK_NULL_HANDLE;
+    if (!createPipelineFromSpirv(code, p)) return -1;
+    customPipelines_.push_back(p);
+    return static_cast<int>(customPipelines_.size() - 1);
+}
+
+bool VulkanComputeRunner::dispatchCustom(
+    int pipelineId, VkBuffer srcBuffer, uint64_t srcBytes, VkBuffer dstBuffer, uint64_t dstBytes,
+    const ComputePushConstants& pc, uint32_t gx, uint32_t gy, double& outDurationMs) {
+    if (pipelineId < 0 || static_cast<size_t>(pipelineId) >= customPipelines_.size()) return false;
+    return dispatchPipelineInternal(customPipelines_[static_cast<size_t>(pipelineId)], srcBuffer, srcBytes, dstBuffer, dstBytes, pc, gx, gy, outDurationMs);
+}
+
+uint64_t VulkanComputeRunner::deviceLocalHeapBytes() const {
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < memProps_.memoryHeapCount; ++i) {
+        if (memProps_.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) total += memProps_.memoryHeaps[i].size;
+    }
+    return total;
 }
 
 bool VulkanComputeRunner::dispatchScene(

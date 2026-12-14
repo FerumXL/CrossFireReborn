@@ -1,0 +1,19 @@
+// Depth merge on GPU 0: dst (local color+depth) = nearer of dst and src (remote color+depth).
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 0) readonly buffer RemoteBuf { uint remote[]; };
+layout(set = 0, binding = 1) buffer LocalBuf { uint local[]; };
+layout(push_constant) uniform PC {
+    uint dstW, dstH, a, b, c, d, e;
+    float f;
+} pc;
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.dstW || gid.y >= pc.dstH) return;
+    uint idx = (gid.y * pc.dstW + gid.x) * 2u;
+    if (uintBitsToFloat(remote[idx + 1u]) < uintBitsToFloat(local[idx + 1u])) {
+        local[idx] = remote[idx];
+        local[idx + 1u] = remote[idx + 1u];
+    }
+}

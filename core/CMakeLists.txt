@@ -69,6 +69,7 @@ add_library(cfr_core STATIC
     src/render/PreviewWindow.cpp
     src/render/TestRenderer.cpp
     src/render/AfrPipeline.cpp
+    src/render/SplitRender.cpp
     src/scheduler/FramePacer.cpp
     src/scheduler/AdaptiveMultiGpuScheduler.cpp
     src/scheduler/ModeTrial.cpp

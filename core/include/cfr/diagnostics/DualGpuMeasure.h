@@ -43,6 +43,14 @@ struct DualGpuMeasureResult {
     double goalPct = 70.0;
     bool goalReached = false;
 
+    // Split rendering by object ownership (each card owns its textures; color+depth is merged on GPU 0).
+    bool splitRan = false;
+    std::string splitError;
+    double splitTexGpu0MB = 0, splitTexGpu1MB = 0, splitTexSingleMB = 0;   // texture memory resident per card / on one card
+    double splitFrameMs = 0, splitSingleMs = 0, splitTransferMs = 0, splitMergeMs = 0;
+    double splitGainPct = 0;       // (single frame time / split frame time - 1) * 100
+    uint64_t splitDiffPixels = 0;  // merged picture vs Single GPU reference
+
     std::string verdict;
     std::string reportJsonPath;
     std::string reportMarkdownPath;

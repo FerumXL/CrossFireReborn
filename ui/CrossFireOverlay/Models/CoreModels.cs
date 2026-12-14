@@ -439,6 +439,15 @@ public sealed class DualGpuMeasureDto
     [JsonPropertyName("scalingPct")] public double ScalingPct { get; set; }
     [JsonPropertyName("theoreticalMaxPct")] public double TheoreticalMaxPct { get; set; }
     [JsonPropertyName("goalReached")] public bool GoalReached { get; set; }
+    [JsonPropertyName("splitRan")] public bool SplitRan { get; set; }
+    [JsonPropertyName("splitError")] public string SplitError { get; set; } = string.Empty;
+    [JsonPropertyName("splitTexGpu0MB")] public double SplitTexGpu0MB { get; set; }
+    [JsonPropertyName("splitTexGpu1MB")] public double SplitTexGpu1MB { get; set; }
+    [JsonPropertyName("splitTexSingleMB")] public double SplitTexSingleMB { get; set; }
+    [JsonPropertyName("splitFrameMs")] public double SplitFrameMs { get; set; }
+    [JsonPropertyName("splitSingleMs")] public double SplitSingleMs { get; set; }
+    [JsonPropertyName("splitTransferMs")] public double SplitTransferMs { get; set; }
+    [JsonPropertyName("splitGainPct")] public double SplitGainPct { get; set; }
     [JsonPropertyName("verdict")] public string Verdict { get; set; } = string.Empty;
     [JsonPropertyName("reportJsonPath")] public string ReportJsonPath { get; set; } = string.Empty;
     [JsonPropertyName("reportMarkdownPath")] public string ReportMarkdownPath { get; set; } = string.Empty;

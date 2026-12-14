@@ -15,6 +15,7 @@
 
 #include "cfr/common/Logger.h"
 #include "cfr/render/AfrPipeline.h"
+#include "cfr/render/SplitRender.h"
 #include "cfr/render/ComputePipelineHelper.h"
 
 namespace cfr {
@@ -131,6 +132,11 @@ std::string DualGpuMeasure::buildJson(const DualGpuMeasureResult& r) {
             {"singleFps", r.singleFps}, {"afrFps", r.afrFps},
             {"scalingPct", r.scalingPct}, {"theoreticalMaxPct", r.theoreticalMaxPct},
             {"efficiencyPct", r.efficiencyPct}, {"goalPct", r.goalPct}, {"goalReached", r.goalReached}}},
+        {"splitRender", {
+            {"ran", r.splitRan}, {"error", r.splitError},
+            {"texGpu0MB", r.splitTexGpu0MB}, {"texGpu1MB", r.splitTexGpu1MB}, {"texSingleMB", r.splitTexSingleMB},
+            {"frameMs", r.splitFrameMs}, {"singleMs", r.splitSingleMs}, {"transferMs", r.splitTransferMs},
+            {"mergeMs", r.splitMergeMs}, {"gainPct", r.splitGainPct}, {"differingPixels", r.splitDiffPixels}}},
         {"verdict", r.verdict}
     };
     return j.dump(2);
@@ -161,6 +167,22 @@ std::string DualGpuMeasure::buildMarkdown(const DualGpuMeasureResult& r) {
         m += "| Предел при бесплатной пересылке | " + fmt(r.theoreticalMaxPct, 1) + "% |\n";
         m += "| Эффективность (измерено / предел) | " + fmt(r.efficiencyPct, 1) + "% |\n";
         m += "| Цель проекта | не менее " + fmt(r.goalPct, 0) + "% |\n\n";
+    }
+    if (r.splitRan) {
+        m += "## Раздельный рендер: у каждой карты свои текстуры и свои объекты\n\n";
+        m += "Каждая карта хранит только текстуры своих объектов и рисует их; цвет и глубину GPU 1 пересылаются на GPU 0 и сливаются по глубине.\n\n";
+        m += "| Показатель | Значение |\n|---|---|\n";
+        m += "| Текстуры на GPU 0 | " + fmt(r.splitTexGpu0MB, 0) + " МБ |\n";
+        m += "| Текстуры на GPU 1 | " + fmt(r.splitTexGpu1MB, 0) + " МБ |\n";
+        m += "| Все текстуры на одной карте | " + fmt(r.splitTexSingleMB, 0) + " МБ |\n";
+        m += "| Кадр целиком на GPU 0 (Single) | " + fmt(r.splitSingleMs, 2) + " мс |\n";
+        m += "| Кадр в раздельном режиме | " + fmt(r.splitFrameMs, 2) + " мс |\n";
+        m += "| из них пересылка цвета и глубины | " + fmt(r.splitTransferMs, 2) + " мс |\n";
+        m += "| слияние по глубине | " + fmt(r.splitMergeMs, 2) + " мс |\n";
+        m += "| Прирост | **" + fmt(r.splitGainPct, 1) + "%** |\n";
+        m += "| Отличающихся пикселей от эталона | " + std::to_string(r.splitDiffPixels) + " |\n\n";
+    } else if (!r.splitError.empty()) {
+        m += "## Раздельный рендер\n\nНе выполнен: " + r.splitError + "\n\n";
     }
     m += "## Вывод\n\n" + r.verdict + "\n\n";
     m += "_Замер сделан на тестовой сцене (вычислительный шейдер), а не в реальной игре. Прирост в играх зависит от игры, драйвера и того, как слой Vulkan зеркалирует ресурсы; здесь измеряется только то, что даёт само железо и шина._\n";
@@ -247,6 +269,44 @@ DualGpuMeasureResult DualGpuMeasure::runSync(const VulkanContext& ctx, uint32_t 
                         fmt(r.efficiencyPct, 0) + "% от предела; пересылка кадра стоит " + fmt(r.frameTransferMs, 1) + " мс.";
         }
         r.finished = true;
+
+        // Split rendering (memory adds up, color+depth travels over the link)
+        say("Раздельный рендер: у каждой карты свои текстуры...");
+        {
+            SplitRenderOptions so;
+            so.width = r.width; so.height = r.height;
+            so.objects = 200;
+            so.regionWords = 786432;   // 3 MB per object, about 600 MB of textures in total
+            SplitRender sr;
+            if (!sr.initialize(g0, g1, so)) {
+                r.splitError = sr.lastError();
+            } else {
+                SplitRenderStats st, sum;
+                std::vector<double> fm, sm, tm, mm;
+                bool good = true;
+                for (uint32_t f = 0; f < 12 && good; ++f) {
+                    good = sr.renderFrame(f, true, st);
+                    if (!good) break;
+                    if (f == 0) continue;   // warm-up
+                    fm.push_back(st.frameMs); sm.push_back(st.singleFrameMs); tm.push_back(st.transferMs); mm.push_back(st.mergeMs);
+                    r.splitDiffPixels = std::max(r.splitDiffPixels, st.differingPixels);
+                }
+                if (!good) { r.splitError = sr.lastError(); }
+                else {
+                    r.splitRan = true;
+                    r.splitTexGpu0MB = st.texBytesGpu0 / 1048576.0;
+                    r.splitTexGpu1MB = st.texBytesGpu1 / 1048576.0;
+                    r.splitTexSingleMB = st.texBytesSingle / 1048576.0;
+                    r.splitFrameMs = median(fm); r.splitSingleMs = median(sm);
+                    r.splitTransferMs = median(tm); r.splitMergeMs = median(mm);
+                    if (r.splitFrameMs > 0) r.splitGainPct = (r.splitSingleMs / r.splitFrameMs - 1.0) * 100.0;
+                    r.verdict += std::string(" Раздельный рендер: ") + (r.splitGainPct >= r.goalPct ? "цель по скорости достигнута" : "прирост " + fmt(r.splitGainPct, 1) + "%") +
+                                 " (кадр " + fmt(r.splitFrameMs, 1) + " мс против " + fmt(r.splitSingleMs, 1) + " мс на одной карте, пересылка " +
+                                 fmt(r.splitTransferMs, 1) + " мс); текстуры делятся: " + fmt(r.splitTexGpu0MB, 0) + " + " + fmt(r.splitTexGpu1MB, 0) +
+                                 " МБ вместо " + fmt(r.splitTexSingleMB, 0) + " МБ на одной карте.";
+                }
+            }
+        }
     }
 
     // Reports

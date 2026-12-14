@@ -11,6 +11,7 @@
 #include "cfr/hardware/HardwareManager.h"
 #include "cfr/render/AfrPipeline.h"
 #include "cfr/render/ComputePipelineHelper.h"
+#include "cfr/render/SplitRender.h"
 #include "cfr/transfer/TransferEngine.h"
 
 #define CFR_CHECK(cond)                                                                           \
@@ -155,6 +156,35 @@ int main() {
         CFR_CHECK(st.delivered == 8 && st.lostFrames == 0 && st.gpu1Disabled && st.fallbackFrames >= 1);
         for (uint32_t i = 0; i < 8; ++i) CFR_CHECK(compare(frames[i], ref[i]).maxChannel == 0);
         std::cout << "  fallbackFrames=" << st.fallbackFrames << " reason='" << st.disableReason << "'\n";
+        std::cout << "  PASS\n";
+    } else {
+        std::cout << "  SKIP\n";
+    }
+
+    std::cout << "[Split 1] split rendering by object ownership: memory halves, merge equals Single GPU...\n";
+    if (haveGpu1) {
+        cfr::SplitRenderOptions so;
+        so.width = 960; so.height = 540; so.objects = 120; so.regionWords = 65536;   // 256 KB per object
+        cfr::SplitRender sr;
+        bool ok = sr.initialize(gpu0, gpu1, so);
+        if (!ok) std::cout << "  init failed: " << sr.lastError() << "\n";
+        CFR_CHECK(ok);
+        cfr::SplitRenderStats st;
+        uint64_t worstDiff = 0; int worstChan = 0;
+        for (uint32_t f = 0; f < 4; ++f) {
+            CFR_CHECK(sr.renderFrame(f, true, st));
+            worstDiff = std::max(worstDiff, st.differingPixels);
+            worstChan = std::max(worstChan, st.maxChannelDiff);
+        }
+        std::cout << "  texture memory: GPU0 " << st.texBytesGpu0 / 1048576 << " MB + GPU1 " << st.texBytesGpu1 / 1048576
+                  << " MB vs one card " << st.texBytesSingle / 1048576 << " MB\n";
+        std::cout << "  frame: gpu0 " << st.gpu0RenderMs << " ms | gpu1 " << st.gpu1RenderMs << " ms | transfer " << st.transferMs
+                  << " ms (" << st.transferMB << " MB) | merge " << st.mergeMs << " ms | split frame " << st.frameMs
+                  << " ms vs single " << st.singleFrameMs << " ms\n";
+        std::cout << "  vs Single GPU: differing pixels=" << worstDiff << " of " << so.width * so.height << ", max channel diff=" << worstChan << "\n";
+        CFR_CHECK(st.texBytesGpu0 + st.texBytesGpu1 == st.texBytesSingle);     // textures are divided, not duplicated
+        CFR_CHECK(st.texBytesGpu0 < st.texBytesSingle && st.texBytesGpu1 < st.texBytesSingle);
+        CFR_CHECK(worstDiff * 1000 <= static_cast<uint64_t>(so.width) * so.height);   // <= 0.1% (float rounding between vendors)
         std::cout << "  PASS\n";
     } else {
         std::cout << "  SKIP\n";
