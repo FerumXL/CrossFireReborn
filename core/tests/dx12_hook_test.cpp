@@ -92,6 +92,10 @@ int main() {
     ID3D12Resource* rRt = nullptr;
     ID3D12Heap* heap = nullptr;
     ID3D12CommandQueue* q2 = nullptr;
+    ID3D12DescriptorHeap* rtvHeap = nullptr;
+    ID3D12Resource* rBuf2 = nullptr;
+    ID3D12CommandAllocator* alloc = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
     bool sawTitle = false;
     while (GetTickCount() - t0 < 5000) {
         MSG msg;
@@ -128,6 +132,43 @@ int main() {
             cq.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
             CHECK(SUCCEEDED(dev->CreateCommandQueue(&cq, __uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&q2))));
             q2->ExecuteCommandLists(0, nullptr);
+            // record real commands: copy, barrier, render target bind, descriptor heap
+            D3D12_DESCRIPTOR_HEAP_DESC hd2{};
+            hd2.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            hd2.NumDescriptors = 4;
+            CHECK(SUCCEEDED(dev->CreateDescriptorHeap(&hd2, __uuidof(ID3D12DescriptorHeap), reinterpret_cast<void**>(&rtvHeap))));
+            D3D12_CPU_DESCRIPTOR_HANDLE rtvH = rtvHeap->GetCPUDescriptorHandleForHeapStart();
+            dev->CreateRenderTargetView(rRt, nullptr, rtvH);
+            D3D12_HEAP_PROPERTIES hp2{};
+            hp2.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC b2{};
+            b2.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            b2.Width = 64ull << 20;
+            b2.Height = 1; b2.DepthOrArraySize = 1; b2.MipLevels = 1;
+            b2.SampleDesc.Count = 1;
+            b2.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            CHECK(SUCCEEDED(dev->CreateCommittedResource(&hp2, D3D12_HEAP_FLAG_NONE, &b2, D3D12_RESOURCE_STATE_COMMON, nullptr, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&rBuf2))));
+            CHECK(SUCCEEDED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), reinterpret_cast<void**>(&alloc))));
+            CHECK(SUCCEEDED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void**>(&list))));
+            list->CopyBufferRegion(rBuf2, 0, rBuf, 0, 1 << 20);
+            list->CopyBufferRegion(rBuf2, 0, rBuf, 0, 1 << 20);
+            D3D12_RESOURCE_BARRIER bar{};
+            bar.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;   // null/null aliasing barrier: valid no-op
+            list->ResourceBarrier(1, &bar);
+            list->ResourceBarrier(1, &bar);
+            list->ResourceBarrier(1, &bar);
+            D3D12_RESOURCE_BARRIER tb = {};
+            tb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            tb.Transition.pResource = rRt;
+            tb.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+            tb.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            tb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            list->ResourceBarrier(1, &tb);
+            list->OMSetRenderTargets(1, &rtvH, TRUE, nullptr);
+            list->OMSetRenderTargets(1, &rtvH, TRUE, nullptr);
+            list->Close();
+            ID3D12CommandList* ls[] = {list};
+            queue->ExecuteCommandLists(1, ls);
         }
         HRESULT hr = sc->Present(0, 0);
         CHECK(SUCCEEDED(hr));
@@ -159,12 +200,25 @@ int main() {
     std::cout << "  device hooks=" << hooksOn << " | buffers " << (rs[0] >> 20) << " MB, textures " << (rs[1] >> 20) << " MB, RT " << (rs[2] >> 20)
               << " MB, heaps " << (rs[4] >> 20) << " MB (" << rs[5] << "), queues " << rs[9] << ", Execute calls " << rs[10] << "\n";
     CHECK(hooksOn >= 5);
-    CHECK(rs[0] == (64ull << 20));
+    CHECK(rs[0] == (128ull << 20));
     CHECK(rs[1] == (16ull << 20));
     CHECK(rs[2] == (16ull << 20));
     CHECK(rs[4] == (32ull << 20) && rs[5] == 1);
     CHECK(rs[9] >= 1);
     CHECK(rs[10] >= 1);
+
+    using CallsFn = int (*)(uint64_t*, uint32_t);
+    auto callsFn = reinterpret_cast<CallsFn>(GetProcAddress(hook, "cfr_dx12_hook_calls"));
+    CHECK(callsFn);
+    uint64_t cs[16] = {};
+    int listHooks = callsFn(cs, 16);
+    std::cout << "  list hooks=" << listHooks << " | copyBuf " << cs[3] << " (" << (cs[12] >> 20) << " MB), barriers " << cs[7] << " in " << cs[6]
+              << " calls, OMSetRenderTargets " << cs[13] << ", unique RT " << cs[14] << ", descriptor heaps " << cs[15] << "\n";
+    CHECK(listHooks >= 9);
+    CHECK(cs[3] == 2 && cs[12] == (2ull << 20));
+    CHECK(cs[6] == 4 && cs[7] == 4);
+    CHECK(cs[13] == 2 && cs[14] == 1);
+    CHECK(cs[15] >= 1);
 
     std::ifstream f(logPath.c_str(), std::ios::binary);
     std::stringstream ss;

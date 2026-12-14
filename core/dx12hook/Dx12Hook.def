@@ -19,3 +19,4 @@ EXPORTS
     VerQueryValueW = cfr_v_VerQueryValueW
     cfr_dx12_hook_stats
     cfr_dx12_hook_resources
+    cfr_dx12_hook_calls
