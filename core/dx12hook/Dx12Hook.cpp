@@ -407,6 +407,35 @@ void countResource(const D3D12_HEAP_PROPERTIES* hp, const D3D12_RESOURCE_DESC* d
     else InterlockedAdd64(&g_texBytes, static_cast<LONG64>(bytes));
 }
 
+// ----------------------------------------------------------------------------------------------------------------
+// Residency priority: when video memory is over budget Windows moves resources to system memory. Render targets, depth
+// buffers and UAV textures are used by every frame, so they get a higher priority and cold data is evicted first.
+// ----------------------------------------------------------------------------------------------------------------
+using SetPrioFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, ID3D12Pageable* const*, const D3D12_RESIDENCY_PRIORITY*);
+SetPrioFn g_origSetPrio = nullptr;
+volatile LONG64 g_gamePrioCalls = 0, g_ourPrioObjects = 0, g_ourPrioBytes = 0;
+volatile LONG g_residencyOn = 1;
+
+HRESULT STDMETHODCALLTYPE hookSetPrio(ID3D12Device* dev, UINT n, ID3D12Pageable* const* objs, const D3D12_RESIDENCY_PRIORITY* prios) {
+    InterlockedAdd64(&g_gamePrioCalls, static_cast<LONG64>(n));
+    return g_origSetPrio(dev, n, objs, prios);
+}
+
+void raisePriority(ID3D12Device* dev, void* pageable, uint64_t bytes) {
+    if (!g_residencyOn || !g_origSetPrio || !pageable || !dev) return;
+    ID3D12Pageable* p = static_cast<ID3D12Pageable*>(pageable);
+    const D3D12_RESIDENCY_PRIORITY pr = static_cast<D3D12_RESIDENCY_PRIORITY>(0xa0010000u);   // HIGH
+    if (SUCCEEDED(g_origSetPrio(dev, 1, &p, &pr))) {
+        InterlockedIncrement64(&g_ourPrioObjects);
+        InterlockedAdd64(&g_ourPrioBytes, static_cast<LONG64>(bytes));
+    }
+}
+
+bool isHotResource(const D3D12_RESOURCE_DESC* d) {
+    if (!d || d->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) return false;
+    return (d->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) != 0;
+}
+
 void registerResource(void* res, const D3D12_RESOURCE_DESC* d);
 
 HRESULT STDMETHODCALLTYPE hookCommitted(ID3D12Device* dev, const D3D12_HEAP_PROPERTIES* hp, D3D12_HEAP_FLAGS hf,
@@ -414,13 +443,18 @@ HRESULT STDMETHODCALLTYPE hookCommitted(ID3D12Device* dev, const D3D12_HEAP_PROP
     HRESULT hr = g_origCommitted(dev, hp, hf, d, st, cv, iid, out);
     if (SUCCEEDED(hr)) {
         countResource(hp, d);
-        if (out && *out && d && (!hp || hp->Type == D3D12_HEAP_TYPE_DEFAULT)) registerResource(*out, d);
+        if (out && *out && d && (!hp || hp->Type == D3D12_HEAP_TYPE_DEFAULT)) {
+            registerResource(*out, d);
+            if (isHotResource(d)) raisePriority(dev, *out, estimateBytes(*d));
+        }
     }
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE hookHeap(ID3D12Device* dev, const D3D12_HEAP_DESC* d, REFIID iid, void** out) {
     HRESULT hr = g_origHeap(dev, d, iid, out);
+    if (SUCCEEDED(hr) && d && out && *out && d->Properties.Type == D3D12_HEAP_TYPE_DEFAULT && ((d->Flags & D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES) == D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES))
+        raisePriority(dev, *out, d->SizeInBytes);
     if (SUCCEEDED(hr) && d) {
         InterlockedIncrement64(&g_heapCount);
         if (d->Properties.Type == D3D12_HEAP_TYPE_UPLOAD) InterlockedAdd64(&g_uploadBytes, static_cast<LONG64>(d->SizeInBytes));
@@ -609,7 +643,65 @@ void STDMETHODCALLTYPE hookDispatchRays(void* l, const void* desc) {
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, const void*)>(g_orig[76])(l, desc);
 }
 
+// ---- debug markers (PIX events): pass names of the game's frame ----------------------------------------------------
+CRITICAL_SECTION g_evCs;
+std::unordered_map<std::string, uint64_t> g_eventCounts;
+volatile LONG64 g_eventTotal = 0;
+bool g_evInit = false;
+
+std::string extractEventName(UINT meta, const void* data, UINT size) {
+    if (!data || size == 0 || size > 4096) return {};
+    const unsigned char* b = static_cast<const unsigned char*>(data);
+    if (meta == 1) {   // ANSI string
+        size_t n = 0;
+        while (n < size && b[n]) ++n;
+        return std::string(reinterpret_cast<const char*>(b), n);
+    }
+    if (meta == 0) {   // UTF-16 string
+        std::string out;
+        for (size_t i = 0; i + 1 < size; i += 2) {
+            if (b[i] == 0 && b[i + 1] == 0) break;
+            out.push_back(b[i + 1] == 0 && b[i] >= 32 && b[i] < 127 ? static_cast<char>(b[i]) : '?');
+        }
+        return out;
+    }
+    // PIX3 blob or unknown: take the longest printable run (ASCII, or UTF-16 with zero high bytes)
+    std::string best, cur;
+    for (size_t i = 0; i < size; ++i) {
+        if (b[i] >= 32 && b[i] < 127) cur.push_back(static_cast<char>(b[i]));
+        else { if (cur.size() > best.size()) best = cur; cur.clear(); }
+    }
+    if (cur.size() > best.size()) best = cur;
+    std::string w, wcur;
+    for (size_t i = 0; i + 1 < size; i += 2) {
+        if (b[i] >= 32 && b[i] < 127 && b[i + 1] == 0) wcur.push_back(static_cast<char>(b[i]));
+        else { if (wcur.size() > w.size()) w = wcur; wcur.clear(); }
+    }
+    if (wcur.size() > w.size()) w = wcur;
+    return w.size() > best.size() ? w : best;
+}
+
+void noteEvent(UINT meta, const void* data, UINT size) {
+    InterlockedIncrement64(&g_eventTotal);
+    if (!g_evInit) return;
+    std::string name = extractEventName(meta, data, size);
+    if (name.size() < 2) return;
+    if (name.size() > 80) name.resize(80);
+    EnterCriticalSection(&g_evCs);
+    if (g_eventCounts.size() < 3000 || g_eventCounts.count(name)) g_eventCounts[name]++;
+    LeaveCriticalSection(&g_evCs);
+}
+void STDMETHODCALLTYPE hookSetMarker(void* l, UINT meta, const void* data, UINT size) {
+    noteEvent(meta, data, size);
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, const void*, UINT)>(g_orig[56])(l, meta, data, size);
+}
+void STDMETHODCALLTYPE hookBeginEvent(void* l, UINT meta, const void* data, UINT size) {
+    noteEvent(meta, data, size);
+    reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, const void*, UINT)>(g_orig[57])(l, meta, data, size);
+}
+
 void patchCommandList(ID3D12Device* dev) {
+    if (!g_evInit) { InitializeCriticalSection(&g_evCs); g_evInit = true; }
     ID3D12CommandAllocator* al = nullptr;
     ID3D12GraphicsCommandList* cl = nullptr;
     if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), reinterpret_cast<void**>(&al)))) return;
@@ -620,7 +712,8 @@ void patchCommandList(ID3D12Device* dev) {
             {12, reinterpret_cast<void*>(&hookDraw)}, {13, reinterpret_cast<void*>(&hookDrawIdx)}, {14, reinterpret_cast<void*>(&hookDispatch)},
             {15, reinterpret_cast<void*>(&hookCopyBuf)}, {16, reinterpret_cast<void*>(&hookCopyTex)}, {17, reinterpret_cast<void*>(&hookCopyRes)},
             {26, reinterpret_cast<void*>(&hookBarrier)}, {28, reinterpret_cast<void*>(&hookSetHeaps)}, {46, reinterpret_cast<void*>(&hookSetRts)},
-            {59, reinterpret_cast<void*>(&hookExecIndirect)}};
+            {59, reinterpret_cast<void*>(&hookExecIndirect)}, {56, reinterpret_cast<void*>(&hookSetMarker)},
+            {57, reinterpret_cast<void*>(&hookBeginEvent)}};
         int ok = 0;
         for (const Slot& sl : slots) {
             void* o = nullptr;
@@ -667,25 +760,33 @@ void noteHeapDesc(const D3D12_HEAP_DESC* d) {
     else if (d->Properties.Type == D3D12_HEAP_TYPE_READBACK) InterlockedAdd64(&g_readbackBytes, static_cast<LONG64>(d->SizeInBytes));
     else InterlockedAdd64(&g_heapBytes, static_cast<LONG64>(d->SizeInBytes));
 }
-void noteCommitted(const D3D12_HEAP_PROPERTIES* hp, const D3D12_RESOURCE_DESC* d, void** out) {
+void noteCommitted(ID3D12Device* dev, const D3D12_HEAP_PROPERTIES* hp, const D3D12_RESOURCE_DESC* d, void** out) {
     countResource(hp, d);
-    if (out && *out && d && (!hp || hp->Type == D3D12_HEAP_TYPE_DEFAULT)) registerResource(*out, d);
+    if (out && *out && d && (!hp || hp->Type == D3D12_HEAP_TYPE_DEFAULT)) {
+        registerResource(*out, d);
+        if (isHotResource(d)) raisePriority(dev, *out, estimateBytes(*d));
+    }
 }
 HRESULT STDMETHODCALLTYPE hookCommitted1(ID3D12Device* dev, const D3D12_HEAP_PROPERTIES* hp, D3D12_HEAP_FLAGS hf, const D3D12_RESOURCE_DESC* d,
                                          D3D12_RESOURCE_STATES st, const D3D12_CLEAR_VALUE* cv, void* sess, REFIID iid, void** out) {
     HRESULT hr = g_origCommitted1(dev, hp, hf, d, st, cv, sess, iid, out);
-    if (SUCCEEDED(hr)) { InterlockedIncrement64(&g_newApiCalls); noteCommitted(hp, d, out); }
+    if (SUCCEEDED(hr)) { InterlockedIncrement64(&g_newApiCalls); noteCommitted(dev, hp, d, out); }
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCommitted2(ID3D12Device* dev, const D3D12_HEAP_PROPERTIES* hp, D3D12_HEAP_FLAGS hf, const D3D12_RESOURCE_DESC* d,
                                          D3D12_RESOURCE_STATES st, const D3D12_CLEAR_VALUE* cv, void* sess, REFIID iid, void** out) {
     HRESULT hr = g_origCommitted2(dev, hp, hf, d, st, cv, sess, iid, out);
-    if (SUCCEEDED(hr)) { InterlockedIncrement64(&g_newApiCalls); noteCommitted(hp, d, out); }
+    if (SUCCEEDED(hr)) { InterlockedIncrement64(&g_newApiCalls); noteCommitted(dev, hp, d, out); }
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookHeap1(ID3D12Device* dev, const D3D12_HEAP_DESC* d, void* sess, REFIID iid, void** out) {
     HRESULT hr = g_origHeap1(dev, d, sess, iid, out);
-    if (SUCCEEDED(hr)) { InterlockedIncrement64(&g_newApiCalls); noteHeapDesc(d); }
+    if (SUCCEEDED(hr)) {
+        InterlockedIncrement64(&g_newApiCalls);
+        noteHeapDesc(d);
+        if (d && out && *out && d->Properties.Type == D3D12_HEAP_TYPE_DEFAULT && ((d->Flags & D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES) == D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES))
+            raisePriority(dev, *out, d->SizeInBytes);
+    }
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookPlaced1(ID3D12Device* dev, ID3D12Heap* h, UINT64 off, const D3D12_RESOURCE_DESC* d, D3D12_RESOURCE_STATES st,
@@ -701,7 +802,7 @@ HRESULT STDMETHODCALLTYPE hookPlaced1(ID3D12Device* dev, ID3D12Heap* h, UINT64 o
 HRESULT STDMETHODCALLTYPE hookCommitted3(ID3D12Device* dev, const D3D12_HEAP_PROPERTIES* hp, D3D12_HEAP_FLAGS hf, const D3D12_RESOURCE_DESC* d,
                                          UINT layout, const D3D12_CLEAR_VALUE* cv, void* sess, UINT nf, const DXGI_FORMAT* fm, REFIID iid, void** out) {
     HRESULT hr = g_origCommitted3(dev, hp, hf, d, layout, cv, sess, nf, fm, iid, out);
-    if (SUCCEEDED(hr)) { InterlockedIncrement64(&g_newApiCalls); noteCommitted(hp, d, out); }
+    if (SUCCEEDED(hr)) { InterlockedIncrement64(&g_newApiCalls); noteCommitted(dev, hp, d, out); }
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookPlaced2(ID3D12Device* dev, ID3D12Heap* h, UINT64 off, const D3D12_RESOURCE_DESC* d, UINT layout,
@@ -721,9 +822,14 @@ void patchNewDeviceApis(ID3D12Device* dev) {
     static const GUID kDevice4 = {0xe865df17, 0xa9ee, 0x46f9, {0xa4, 0x63, 0x30, 0x98, 0x31, 0x5a, 0xa2, 0xe5}};
     static const GUID kDevice8 = {0x9218e6bb, 0xf944, 0x4f7e, {0xa7, 0x5c, 0xb1, 0xb2, 0xc7, 0xb7, 0x01, 0xf3}};
     static const GUID kDevice10 = {0x517f8718, 0xaa66, 0x49f9, {0xb0, 0x2b, 0xa7, 0xab, 0x89, 0xc0, 0x60, 0x31}};
+    static const GUID kDevice1 = {0x77acce80, 0x638e, 0x4e65, {0x88, 0x95, 0xc1, 0xf2, 0x33, 0x86, 0x86, 0x3e}};
     IUnknown* u = nullptr;
     void* o = nullptr;
     int ok = 0;
+    if (SUCCEEDED(dev->QueryInterface(kDevice1, reinterpret_cast<void**>(&u))) && u) {
+        u->Release();
+        if (patchSlot(&dv[46], reinterpret_cast<void*>(&hookSetPrio), &o)) { g_origSetPrio = reinterpret_cast<SetPrioFn>(o); ok++; }
+    }
     if (SUCCEEDED(dev->QueryInterface(kDevice4, reinterpret_cast<void**>(&u))) && u) {
         u->Release();
         if (patchSlot(&dv[53], reinterpret_cast<void*>(&hookCommitted1), &o)) { g_origCommitted1 = reinterpret_cast<CreateCommitted1Fn>(o); ok++; }
@@ -839,6 +945,7 @@ bool installPresentHook() {
 struct VramInfo {
     bool valid = false;
     uint64_t usage = 0, budget = 0, dedicated = 0;
+    uint64_t sysUsage = 0, sysBudget = 0;   // non-local segment: the game's data that live in system memory (spill)
     char name[128] = {};
 };
 
@@ -901,6 +1008,11 @@ VramInfo queryVram(IDXGIFactory4* factory) {
             r.usage = mi.CurrentUsage;
             r.budget = mi.Budget;
         }
+        DXGI_QUERY_VIDEO_MEMORY_INFO ni{};
+        if (SUCCEEDED(ad3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &ni))) {
+            r.sysUsage = ni.CurrentUsage;
+            r.sysBudget = ni.Budget;
+        }
         ad3->Release();
     }
     ad->Release();
@@ -935,6 +1047,18 @@ DWORD WINAPI reporterThread(LPVOID) {
     std::wstring delayEnv = envW(L"CFR_DX12_HOOK_DELAY_MS");
     Sleep(delayEnv.empty() ? 200 : static_cast<DWORD>(_wtoi(delayEnv.c_str())));
 
+    {
+        std::wstring dir = exePath();
+        size_t sl = dir.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) dir.resize(sl + 1);
+        const bool offByFile = GetFileAttributesW((dir + L"cfr_dx12_residency_off.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (envW(L"CFR_DX12_RESIDENCY") == L"0" || offByFile) {
+            InterlockedExchange(&g_residencyOn, 0);
+            logf("residency priorities DISABLED (%s)", offByFile ? "cfr_dx12_residency_off.txt" : "CFR_DX12_RESIDENCY=0");
+        } else {
+            logf("residency priorities enabled (render targets, depth and UAV textures get a higher priority)");
+        }
+    }
     bool installed = false;
     for (int attempt = 1; attempt <= 6 && !g_stop && !installed; ++attempt) {
         installed = installPresentHook();
@@ -1000,10 +1124,11 @@ DWORD WINAPI reporterThread(LPVOID) {
                     logf("no Present calls seen yet (the game may use another swap chain implementation)");
                 }
             } else {
-                logf("avg %.1f FPS | 1%% low %.1f | 0.1%% low %.1f | last %.2f ms | frames %llu (+%llu) | %ux%u | VRAM %.0f/%.0f MB",
+                logf("avg %.1f FPS | 1%% low %.1f | 0.1%% low %.1f | last %.2f ms | frames %llu (+%llu) | %ux%u | VRAM %.0f/%.0f MB | in system RAM (spill) %.0f MB",
                      s.avgFps, s.low1, s.low01, s.frameMs, static_cast<unsigned long long>(s.frames),
                      static_cast<unsigned long long>(s.frames - lastLogFrames), s.width, s.height,
-                     static_cast<double>(g_vram.usage) / 1048576.0, static_cast<double>(g_vram.budget) / 1048576.0);
+                     static_cast<double>(g_vram.usage) / 1048576.0, static_cast<double>(g_vram.budget) / 1048576.0,
+                     static_cast<double>(g_vram.sysUsage) / 1048576.0);
                 lastLogFrames = s.frames;
             }
             if (g_resourceHooksOn > 0) {
@@ -1020,6 +1145,28 @@ DWORD WINAPI reporterThread(LPVOID) {
                      static_cast<long long>(g_queueDirect), static_cast<long long>(g_queueCompute), static_cast<long long>(g_queueCopy),
                      static_cast<double>(g_execCalls) / static_cast<double>(frames), static_cast<double>(g_execLists) / static_cast<double>(frames),
                      static_cast<long long>(g_newApiCalls));
+            }
+            logf("residency: priority raised for %lld objects (%.0f MB) by the hook, game's own SetResidencyPriority calls %lld, hook %s",
+                 static_cast<long long>(g_ourPrioObjects), static_cast<double>(g_ourPrioBytes) / 1048576.0, static_cast<long long>(g_gamePrioCalls),
+                 g_residencyOn ? (g_origSetPrio ? "ON" : "ON but Device1 missing") : "OFF");
+            if (tick % 30000 == 0 && s.frames > 0) {
+                if (g_eventTotal == 0) {
+                    logf("passes: no debug markers seen (the game does not emit PIX events, or they are stripped)");
+                } else {
+                    std::vector<std::pair<std::string, uint64_t>> top;
+                    EnterCriticalSection(&g_evCs);
+                    for (const auto& kv : g_eventCounts) top.emplace_back(kv.first, kv.second);
+                    LeaveCriticalSection(&g_evCs);
+                    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+                    std::string line;
+                    const double fr = static_cast<double>(std::max<uint64_t>(s.frames, 1));
+                    for (size_t i = 0; i < top.size() && i < 30; ++i) {
+                        char buf[140];
+                        snprintf(buf, sizeof(buf), "%s%s x%.1f", i ? " | " : "", top[i].first.c_str(), static_cast<double>(top[i].second) / fr);
+                        line += buf;
+                    }
+                    logf("passes (markers per frame, %lld events total, %zu distinct): %s", static_cast<long long>(g_eventTotal), top.size(), line.c_str());
+                }
             }
             if (g_listHooksOn > 0 && s.frames > prevCompFrames) {
                 const double nf = static_cast<double>(s.frames - prevCompFrames);
@@ -1103,6 +1250,22 @@ extern "C" int cfr_dx12_hook_calls(uint64_t* out, uint32_t n) {
                             static_cast<uint64_t>(g_cDescHeaps)};
     for (uint32_t i = 0; i < n && i < 16; ++i) out[i] = v[i];
     return static_cast<int>(g_listHooksOn);
+}
+
+extern "C" int cfr_dx12_hook_residency(uint64_t* out, uint32_t n) {
+    const uint64_t v[4] = {static_cast<uint64_t>(g_ourPrioObjects), static_cast<uint64_t>(g_ourPrioBytes), static_cast<uint64_t>(g_gamePrioCalls),
+                           static_cast<uint64_t>(g_residencyOn)};
+    for (uint32_t i = 0; i < n && i < 4; ++i) out[i] = v[i];
+    return g_origSetPrio ? 1 : 0;
+}
+
+extern "C" uint64_t cfr_dx12_hook_event_count(const char* name) {
+    if (!g_evInit || !name) return 0;
+    EnterCriticalSection(&g_evCs);
+    auto it = g_eventCounts.find(name);
+    const uint64_t v = (it == g_eventCounts.end()) ? 0 : it->second;
+    LeaveCriticalSection(&g_evCs);
+    return v;
 }
 
 // Test/diagnostic export.

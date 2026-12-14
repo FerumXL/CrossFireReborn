@@ -20,3 +20,5 @@ EXPORTS
     cfr_dx12_hook_stats
     cfr_dx12_hook_resources
     cfr_dx12_hook_calls
+    cfr_dx12_hook_residency
+    cfr_dx12_hook_event_count

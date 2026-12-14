@@ -150,6 +150,109 @@ bool readTest(Node& reader, UINT readerIdx, ID3D12Resource* src, UINT64 bytes, d
     dataOk = (got32 == expect32);
     return true;
 }
+
+// ---- copy engines: every direction, direct and copy queue, WITH data verification ----------------------------------
+struct CopyQ {
+    ID3D12CommandQueue* q = nullptr;
+    ID3D12Fence* f = nullptr;
+    UINT64 v = 0;
+    ID3D12CommandAllocator* al = nullptr;
+    ID3D12GraphicsCommandList* cl = nullptr;
+};
+bool makeCopyQ(UINT node, D3D12_COMMAND_LIST_TYPE type, CopyQ& c) {
+    D3D12_COMMAND_QUEUE_DESC qd{};
+    qd.Type = type;
+    qd.NodeMask = 1u << node;
+    if (FAILED(g_dev->CreateCommandQueue(&qd, __uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&c.q)))) return false;
+    if (FAILED(g_dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), reinterpret_cast<void**>(&c.f)))) return false;
+    if (FAILED(g_dev->CreateCommandAllocator(type, __uuidof(ID3D12CommandAllocator), reinterpret_cast<void**>(&c.al)))) return false;
+    if (FAILED(g_dev->CreateCommandList(1u << node, type, c.al, nullptr, __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void**>(&c.cl)))) return false;
+    c.cl->Close();
+    return true;
+}
+void waitCopy(CopyQ& c) {
+    if (c.f->GetCompletedValue() >= c.v) return;
+    c.f->SetEventOnCompletion(c.v, g_ev);
+    WaitForSingleObject(g_ev, 60000);
+}
+// Copies src -> dst on queue `c`; returns best time in ms over several runs.
+double timeCopy(CopyQ& c, ID3D12Resource* src, ID3D12Resource* dst, UINT64 bytes) {
+    double best = 1e30;
+    for (int i = 0; i < 6; ++i) {
+        if (FAILED(c.al->Reset()) || FAILED(c.cl->Reset(c.al, nullptr))) return -1;
+        c.cl->CopyBufferRegion(dst, 0, src, 0, bytes);
+        c.cl->Close();
+        ID3D12CommandList* ls[] = {c.cl};
+        auto t0 = Clock::now();
+        c.q->ExecuteCommandLists(1, ls);
+        c.q->Signal(c.f, ++c.v);
+        waitCopy(c);
+        double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        if (i > 0) best = std::min(best, ms);
+    }
+    return best;
+}
+// Reads `dst` back through its owner node (a local copy to host memory) and compares with the expected checksum.
+bool verifyDst(CopyQ& ownerDirect, ID3D12Resource* readback, ID3D12Resource* dst, UINT64 bytes, uint32_t expect32) {
+    if (FAILED(ownerDirect.al->Reset()) || FAILED(ownerDirect.cl->Reset(ownerDirect.al, nullptr))) return false;
+    ownerDirect.cl->CopyBufferRegion(readback, 0, dst, 0, bytes);
+    ownerDirect.cl->Close();
+    ID3D12CommandList* ls[] = {ownerDirect.cl};
+    ownerDirect.q->ExecuteCommandLists(1, ls);
+    ownerDirect.q->Signal(ownerDirect.f, ++ownerDirect.v);
+    waitCopy(ownerDirect);
+    void* p = nullptr;
+    D3D12_RANGE rr{0, static_cast<SIZE_T>(bytes)};
+    if (FAILED(readback->Map(0, &rr, &p))) return false;
+    const uint32_t* w = static_cast<const uint32_t*>(p);
+    uint64_t sum = 0;
+    for (UINT64 i = 0; i < bytes / 4; ++i) sum += w[i];
+    D3D12_RANGE wr{0, 0};
+    readback->Unmap(0, &wr);
+    return static_cast<uint32_t>(sum) == expect32;
+}
+
+int copyEngineTests(Node nodes[2]) {
+    std::printf("--- copy engines between the nodes (each result is verified by reading the destination back) ---\n");
+    const UINT64 bytes = 64ull << 20;
+    uint64_t expect = 0;
+    for (uint64_t i = 0; i < bytes / 4; ++i) expect += pattern(i);
+    const uint32_t expect32 = static_cast<uint32_t>(expect);
+
+    ID3D12Resource* src[2];
+    src[0] = makeBuf(D3D12_HEAP_TYPE_DEFAULT, 1, 3, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);   // data on node 0
+    src[1] = makeBuf(D3D12_HEAP_TYPE_DEFAULT, 2, 3, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);   // data on node 1
+    if (!src[0] || !src[1] || !fillOwned(nodes[0], 0, src[0], bytes) || !fillOwned(nodes[1], 1, src[1], bytes)) { std::printf("  setup failed\n"); return 3; }
+    ID3D12Resource* rb[2];
+    rb[0] = makeBuf(D3D12_HEAP_TYPE_READBACK, 1, 1, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    rb[1] = makeBuf(D3D12_HEAP_TYPE_READBACK, 2, 2, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    CopyQ direct[2], copyq[2];
+    for (UINT n = 0; n < 2; ++n) {
+        if (!makeCopyQ(n, D3D12_COMMAND_LIST_TYPE_DIRECT, direct[n]) || !makeCopyQ(n, D3D12_COMMAND_LIST_TYPE_COPY, copyq[n])) { std::printf("  queue creation failed\n"); return 3; }
+    }
+    struct Case { const char* name; UINT execNode; bool useCopyQueue; UINT srcNode; UINT dstNode; };
+    const Case cases[] = {
+        {"node 1 writes into node 0 memory (push, direct queue)", 1, false, 1, 0},
+        {"node 1 writes into node 0 memory (push, copy queue)  ", 1, true, 1, 0},
+        {"node 1 reads node 0 memory (pull, direct queue)      ", 1, false, 0, 1},
+        {"node 1 reads node 0 memory (pull, copy queue)        ", 1, true, 0, 1},
+        {"node 0 reads node 1 memory (pull, direct queue)      ", 0, false, 1, 0},
+        {"node 0 reads node 1 memory (pull, copy queue)        ", 0, true, 1, 0},
+        {"node 0 writes into node 1 memory (push, direct queue)", 0, false, 0, 1},
+        {"node 0 writes into node 1 memory (push, copy queue)  ", 0, true, 0, 1},
+    };
+    for (const Case& c : cases) {
+        ID3D12Resource* dst = makeBuf(D3D12_HEAP_TYPE_DEFAULT, 1u << c.dstNode, 3, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);   // fresh, zeroed
+        if (!dst) { std::printf("  %s: cannot create destination\n", c.name); continue; }
+        CopyQ& q = c.useCopyQueue ? copyq[c.execNode] : direct[c.execNode];
+        double ms = timeCopy(q, src[c.srcNode], dst, bytes);
+        const bool ok = verifyDst(direct[c.dstNode], rb[c.dstNode], dst, bytes, expect32);
+        const double gbps = ms > 0 ? (static_cast<double>(bytes) / 1073741824.0) / (ms / 1000.0) : 0;
+        std::printf("  %s %7.2f GB/s  data %s\n", c.name, gbps, ok ? "OK" : "WRONG (not delivered)");
+        dst->Release();
+    }
+    return 0;
+}
 } // namespace
 
 int main() {
@@ -242,6 +345,8 @@ int main() {
         b0->Release();
         b1->Release();
     }
+    int cr = copyEngineTests(nodes);
+    if (cr) exitCode = cr;
     std::printf("RESULT: %s\n", remoteWorks ? "node 0 can read node 1 memory (data verified) -> the second card's VRAM can extend the first one"
                                             : "remote read did not deliver the data -> the second card's VRAM cannot be used this way");
     return exitCode;

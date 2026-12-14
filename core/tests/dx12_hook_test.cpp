@@ -166,6 +166,9 @@ int main() {
             list->ResourceBarrier(1, &tb);
             list->OMSetRenderTargets(1, &rtvH, TRUE, nullptr);
             list->OMSetRenderTargets(1, &rtvH, TRUE, nullptr);
+            list->BeginEvent(1, "CFR_TestPass", 13);
+            list->EndEvent();
+            list->SetMarker(1, "CFR_TestMarker", 15);
             list->Close();
             ID3D12CommandList* ls[] = {list};
             queue->ExecuteCommandLists(1, ls);
@@ -219,6 +222,24 @@ int main() {
     CHECK(cs[6] == 4 && cs[7] == 4);
     CHECK(cs[13] == 2 && cs[14] == 1);
     CHECK(cs[15] >= 1);
+
+    using ResidFn = int (*)(uint64_t*, uint32_t);
+    auto residFn = reinterpret_cast<ResidFn>(GetProcAddress(hook, "cfr_dx12_hook_residency"));
+    CHECK(residFn);
+    uint64_t rv[4] = {};
+    int hasDevice1 = residFn(rv, 4);
+    std::cout << "  residency: device1=" << hasDevice1 << " raised objects=" << rv[0] << " (" << (rv[1] >> 20) << " MB) game calls=" << rv[2] << " on=" << rv[3] << "\n";
+    CHECK(hasDevice1 == 1);
+    CHECK(rv[3] == 1);
+    CHECK(rv[0] == 1);                 // only the render-target texture; the buffer-only heap must NOT be raised
+    CHECK(rv[1] == (16ull << 20));
+
+    using EvFn = uint64_t (*)(const char*);
+    auto evFn = reinterpret_cast<EvFn>(GetProcAddress(hook, "cfr_dx12_hook_event_count"));
+    CHECK(evFn);
+    std::cout << "  markers: CFR_TestPass=" << evFn("CFR_TestPass") << " CFR_TestMarker=" << evFn("CFR_TestMarker") << "\n";
+    CHECK(evFn("CFR_TestPass") == 1);
+    CHECK(evFn("CFR_TestMarker") == 1);
 
     std::ifstream f(logPath.c_str(), std::ios::binary);
     std::stringstream ss;
