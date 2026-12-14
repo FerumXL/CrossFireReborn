@@ -61,6 +61,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint rr = ((texel & 255u) * li) / 255u;
         uint gg = (((texel >> 8) & 255u) * li) / 255u;
         uint bb = (((texel >> 16) & 255u) * li) / 255u;
+        if (pad != 0 && ownersCount > 1) {   // demo: tint by the node that drew the object
+            float3 tn = (ownerId == 0) ? float3(0.78, 0.90, 1.00) : float3(1.00, 0.78, 0.78);
+            rr = (uint)((float)rr * tn.x); gg = (uint)((float)gg * tn.y); bb = (uint)((float)bb * tn.z);
+        }
         bestColor = 0xFF000000u | (bb << 16) | (gg << 8) | rr;
         bestT = t;
     }
@@ -163,6 +167,9 @@ struct Scene {
     UINT regionWords = 0;
 };
 
+UINT g_tint = 0;          // demo: colour objects by the node that drew them
+IDXGIFactory4* g_fac = nullptr;
+IDXGIAdapter1* g_adapter = nullptr;
 Node g_n[2];
 Pso g_merge;
 ID3D12Resource* g_remote[kRing] = {};
@@ -253,7 +260,7 @@ bool submit(UINT frame, bool split, const Scene& sc, Pending& done) {
         ID3D12GraphicsCommandList* cl = n0.cl[s];
         if (FAILED(al->Reset()) || FAILED(cl->Reset(al, nullptr))) return false;
         Consts c{};
-        c.v[0] = kW; c.v[1] = kH; c.v[2] = sc.regionWords; c.v[3] = 1; c.v[4] = 0; c.v[5] = frame; c.v[6] = sc.objects;
+        c.v[0] = kW; c.v[1] = kH; c.v[2] = sc.regionWords; c.v[3] = 1; c.v[4] = 0; c.v[5] = frame; c.v[6] = sc.objects; c.v[7] = g_tint;
         bindAndDispatch(cl, n0.render, c, g_outRef[s]->GetGPUVirtualAddress(), g_texAll->GetGPUVirtualAddress(), gx, gy, false);
         cl->Close();
         ID3D12CommandList* ls[] = {cl};
@@ -271,7 +278,7 @@ bool submit(UINT frame, bool split, const Scene& sc, Pending& done) {
         D3D12_RESOURCE_BARRIER bIn = trans(n1.out[s], D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         cl->ResourceBarrier(1, &bIn);
         Consts c{};
-        c.v[0] = kW; c.v[1] = kH; c.v[2] = sc.regionWords; c.v[3] = 2; c.v[4] = 1; c.v[5] = frame; c.v[6] = sc.objects;
+        c.v[0] = kW; c.v[1] = kH; c.v[2] = sc.regionWords; c.v[3] = 2; c.v[4] = 1; c.v[5] = frame; c.v[6] = sc.objects; c.v[7] = g_tint;
         bindAndDispatch(cl, n1.render, c, n1.out[s]->GetGPUVirtualAddress(), n1.tex->GetGPUVirtualAddress(), gx, gy, false);
         D3D12_RESOURCE_BARRIER bOut = trans(n1.out[s], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         cl->ResourceBarrier(1, &bOut);
@@ -296,7 +303,7 @@ bool submit(UINT frame, bool split, const Scene& sc, Pending& done) {
         ID3D12GraphicsCommandList* cl = n0.cl[s];
         if (FAILED(al->Reset()) || FAILED(cl->Reset(al, nullptr))) return false;
         Consts c{};
-        c.v[0] = kW; c.v[1] = kH; c.v[2] = sc.regionWords; c.v[3] = 2; c.v[4] = 0; c.v[5] = frame; c.v[6] = sc.objects;
+        c.v[0] = kW; c.v[1] = kH; c.v[2] = sc.regionWords; c.v[3] = 2; c.v[4] = 0; c.v[5] = frame; c.v[6] = sc.objects; c.v[7] = g_tint;
         bindAndDispatch(cl, n0.render, c, n0.out[s]->GetGPUVirtualAddress(), n0.tex->GetGPUVirtualAddress(), gx, gy, false);
         cl->Close();
         ID3D12CommandList* ls[] = {cl};
@@ -385,8 +392,8 @@ bool setupTextures(const Scene& sc, bool withReference) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
-    const bool bigSingle = (argc > 1 && std::strcmp(argv[1], "--big-single") == 0);
+// Creates the device, queues, pipelines and buffers. Returns 0 = ok, 1 = error, 2 = no linked adapter (skip).
+int initEngine() {
     std::printf("[DX12 split render by object ownership over linked nodes] %ux%u\n", kW, kH);
     IDXGIFactory4* fac = nullptr;
     HR(CreateDXGIFactory2(0, __uuidof(IDXGIFactory4), reinterpret_cast<void**>(&fac)));
@@ -397,12 +404,12 @@ int main(int argc, char** argv) {
         a->GetDesc1(&d);
         ID3D12Device* t = nullptr;
         if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && SUCCEEDED(D3D12CreateDevice(a, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), reinterpret_cast<void**>(&t)))) {
-            if (t->GetNodeCount() >= 2) { g_dev = t; break; }
+            if (t->GetNodeCount() >= 2) { g_dev = t; g_adapter = a; g_fac = fac; break; }
             t->Release();
         }
         a->Release();
     }
-    if (!g_dev) { std::printf("No linked adapter with 2 nodes. Enable CrossFire in the AMD driver, reboot and run again. (SKIP)\n"); return 0; }
+    if (!g_dev) { std::printf("No linked adapter with 2 nodes. Enable CrossFire in the AMD driver, reboot and run again. (SKIP)\n"); return 2; }
     g_ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     for (UINT n = 0; n < 2; ++n) {
@@ -444,7 +451,16 @@ int main(int argc, char** argv) {
     }
     g_readback = makeBuf(D3D12_HEAP_TYPE_READBACK, 1, 1, kOutBytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
     if (!g_readback) return 1;
+    return 0;
+}
 
+int main(int argc, char** argv) {
+    const bool bigSingle = (argc > 1 && std::strcmp(argv[1], "--big-single") == 0);
+    {
+        const int r = initEngine();
+        if (r == 2) return 0;
+        if (r != 0) return r;
+    }
     int exitCode = 0;
 
     // ---- V: picture equals the single-card reference --------------------------------------------------------

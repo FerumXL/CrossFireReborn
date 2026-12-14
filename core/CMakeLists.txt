@@ -196,6 +196,13 @@ add_executable(CrossFireDx12SplitTest
 )
 target_link_libraries(CrossFireDx12SplitTest PRIVATE d3d12 dxgi)
 
+add_executable(CrossFireDx12DualDemo
+    tests/dx12_dual_demo.cpp
+)
+target_link_libraries(CrossFireDx12DualDemo PRIVATE d3d12 dxgi user32)
+target_include_directories(CrossFireDx12DualDemo PRIVATE tests)
+set_target_properties(CrossFireDx12DualDemo PROPERTIES WIN32_EXECUTABLE ON)
+
 add_executable(CrossFireVulkanLayerTests
     tests/vulkan_layer_test.cpp
 )
@@ -218,6 +225,7 @@ if(MINGW)
     target_link_options(CrossFireLinkProbe PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12AfrTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireRemoteMemProbe PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12DualDemo PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SplitTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12Hook PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12HookTests PRIVATE -static -static-libgcc -static-libstdc++)
