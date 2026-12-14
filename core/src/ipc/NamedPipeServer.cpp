@@ -38,6 +38,8 @@ json serializeGpuInfo(const GpuInfo& g) {
     return {
         {"id", g.id},
         {"dxgiAdapterIndex", g.dxgiAdapterIndex},
+        {"dxgiNodeIndex", g.dxgiNodeIndex},
+        {"linkedNodeCount", g.linkedNodeCount},
         {"luid", g.luid.toHexString()},
         {"name", g.name},
         {"vendor", g.vendorName},

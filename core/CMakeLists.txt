@@ -159,6 +159,33 @@ add_custom_command(TARGET CrossFireVulkanLayer POST_BUILD
         "$<TARGET_FILE_DIR:CrossFireVulkanLayer>/VK_LAYER_CROSSFIRE_REBORN.json"
 )
 
+# DX12 measurement hook (proxy for version.dll; stage 1 for Cyberpunk-class DX12 games)
+add_library(CrossFireDx12Hook SHARED
+    dx12hook/Dx12Hook.cpp
+    dx12hook/Dx12Hook.def
+)
+set_target_properties(CrossFireDx12Hook PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "CrossFireDx12Hook"
+)
+target_link_libraries(CrossFireDx12Hook PRIVATE user32)
+
+add_executable(CrossFireDx12HookTests
+    tests/dx12_hook_test.cpp
+)
+target_link_libraries(CrossFireDx12HookTests PRIVATE d3d12 dxgi user32)
+add_dependencies(CrossFireDx12HookTests CrossFireDx12Hook)
+
+add_executable(CrossFireLinkProbe
+    tests/link_probe.cpp
+)
+target_link_libraries(CrossFireLinkProbe PRIVATE d3d12 dxgi)
+
+add_executable(CrossFireDx12AfrTest
+    tests/dx12_afr_test.cpp
+)
+target_link_libraries(CrossFireDx12AfrTest PRIVATE d3d12 dxgi)
+
 add_executable(CrossFireVulkanLayerTests
     tests/vulkan_layer_test.cpp
 )
@@ -178,6 +205,10 @@ add_dependencies(CrossFireLayerSceneTests CrossFireVulkanLayer)
 if(MINGW)
     target_link_options(CrossFireAfrTests PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireLayerSceneTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireLinkProbe PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12AfrTest PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12Hook PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12HookTests PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireVulkanLayer PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
     target_link_options(CrossFireCore PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireCoreTests PRIVATE -static -static-libgcc -static-libstdc++)

@@ -14,6 +14,12 @@
 
 namespace cfr {
 
+// PDH counters are reported per adapter LUID and physical node ("phys_N" in the instance name).
+struct PdhNodeKey {
+    AdapterLuid luid;
+    uint32_t node = 0;
+};
+
 class GpuMonitor {
 public:
     explicit GpuMonitor(HardwareManager& hardwareManager);
@@ -38,9 +44,9 @@ private:
     void cleanupPdh();
     double sampleCpuUsage();
     void sampleGpuPdhMetrics(
-        std::vector<std::pair<AdapterLuid, double>>& outUsage,
-        std::vector<std::pair<AdapterLuid, uint64_t>>& outDedicatedVramUsed,
-        std::vector<std::pair<AdapterLuid, uint64_t>>& outSharedVramUsed);
+        std::vector<std::pair<PdhNodeKey, double>>& outUsage,
+        std::vector<std::pair<PdhNodeKey, uint64_t>>& outDedicatedVramUsed,
+        std::vector<std::pair<PdhNodeKey, uint64_t>>& outSharedVramUsed);
 
     HardwareManager& hardwareManager_;
     AdlSensorProvider adlProvider_;

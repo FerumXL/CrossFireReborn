@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <dxgi1_6.h>
+#include <d3d12.h>
 #include <setupapi.h>
 #include <devpropdef.h>
 #include <devguid.h>
@@ -158,6 +159,19 @@ std::vector<SetupApiGpuRecord> enumerateDisplayDevicesSetupApi() {
 
     SetupDiDestroyDeviceInfoList(devInfo);
     return records;
+}
+
+// Number of nodes of the adapter as a DX12 device (2 when the AMD driver links two cards with CrossFire).
+uint32_t queryD3D12NodeCount(IDXGIAdapter1* adapter) {
+    HMODULE h = LoadLibraryW(L"d3d12.dll");
+    if (!h || !adapter) return 1;
+    auto create = reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(h, "D3D12CreateDevice"));
+    if (!create) return 1;
+    ID3D12Device* dev = nullptr;
+    if (FAILED(create(adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || !dev) return 1;
+    const uint32_t n = dev->GetNodeCount();
+    dev->Release();
+    return n >= 1 ? n : 1;
 }
 
 bool checkD3D12DllPresent() {
@@ -358,7 +372,20 @@ bool HardwareManager::refresh() {
             gpu.notes = "AMD GCN 1.0 (Legacy Adrenalin 21.5.2/22.6.1, Vulkan <= 1.2, сенсоры через ADL2)";
         }
 
+        // CrossFire linked adapter: one DXGI adapter, several nodes -> one GPU entry per node
+        const uint32_t nodeCount = d3d12DllAvailable ? queryD3D12NodeCount(adapter.get()) : 1;
+        gpu.linkedNodeCount = nodeCount;
+        GpuInfo base = gpu;
         discovered.push_back(std::move(gpu));
+        for (uint32_t node = 1; node < nodeCount; ++node) {
+            GpuInfo extra = base;
+            extra.id = static_cast<GpuId>(discovered.size());
+            extra.dxgiNodeIndex = node;
+            extra.attachedDisplayCount = 0;
+            extra.hasAttachedDisplay = false;
+            extra.notes = "Узел " + std::to_string(node) + " связанного адаптера CrossFire (DXGI показывает обе карты одним адаптером)";
+            discovered.push_back(std::move(extra));
+        }
     }
 
     enrichPcieAndDriverInfo(discovered);
@@ -374,12 +401,12 @@ bool HardwareManager::refresh() {
         gpus_.size(), multiGpuCaps_.dxgiMultiAdapterDetected ? "true" : "false");
     for (const auto& g : gpus_) {
         Logger::info("HardwareManager",
-            "  GPU {} [{}]: {} | {} | VRAM {:.2f} GB | Displays={} | Vulkan={} | LUID={}",
+            "  GPU {} [{}]: {} | {} | VRAM {:.2f} GB | Displays={} | Vulkan={} | LUID={} | Node={}/{}",
             g.id, toString(g.role), g.name, g.architecture,
             static_cast<double>(g.dedicatedVramBytes) / (1024.0 * 1024.0 * 1024.0),
             g.attachedDisplayCount,
             g.vulkan.supported ? g.vulkan.apiVersion : "N/A",
-            g.luid.toHexString());
+            g.luid.toHexString(), g.dxgiNodeIndex, g.linkedNodeCount);
     }
 
     return true;

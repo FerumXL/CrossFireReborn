@@ -62,6 +62,10 @@ struct MultiGpuCapabilities {
 struct GpuInfo {
     GpuId id = kInvalidGpuId;
     uint32_t dxgiAdapterIndex = 0;
+    // CrossFire linked adapter: the driver shows both cards as nodes of ONE DXGI adapter. Node 0 is the adapter itself,
+    // nodes 1.. are listed as extra GPUs with the same LUID (dxgiNodeIndex = node number).
+    uint32_t dxgiNodeIndex = 0;
+    uint32_t linkedNodeCount = 1;
     AdapterLuid luid{};
 
     std::string name;

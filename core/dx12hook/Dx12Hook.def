@@ -1,0 +1,21 @@
+LIBRARY CrossFireDx12Hook
+EXPORTS
+    GetFileVersionInfoA = cfr_v_GetFileVersionInfoA
+    GetFileVersionInfoByHandle = cfr_v_GetFileVersionInfoByHandle
+    GetFileVersionInfoExA = cfr_v_GetFileVersionInfoExA
+    GetFileVersionInfoExW = cfr_v_GetFileVersionInfoExW
+    GetFileVersionInfoSizeA = cfr_v_GetFileVersionInfoSizeA
+    GetFileVersionInfoSizeExA = cfr_v_GetFileVersionInfoSizeExA
+    GetFileVersionInfoSizeExW = cfr_v_GetFileVersionInfoSizeExW
+    GetFileVersionInfoSizeW = cfr_v_GetFileVersionInfoSizeW
+    GetFileVersionInfoW = cfr_v_GetFileVersionInfoW
+    VerFindFileA = cfr_v_VerFindFileA
+    VerFindFileW = cfr_v_VerFindFileW
+    VerInstallFileA = cfr_v_VerInstallFileA
+    VerInstallFileW = cfr_v_VerInstallFileW
+    VerLanguageNameA = cfr_v_VerLanguageNameA
+    VerLanguageNameW = cfr_v_VerLanguageNameW
+    VerQueryValueA = cfr_v_VerQueryValueA
+    VerQueryValueW = cfr_v_VerQueryValueW
+    cfr_dx12_hook_stats
+    cfr_dx12_hook_resources

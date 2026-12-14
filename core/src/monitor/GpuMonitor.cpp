@@ -32,7 +32,7 @@ uint64_t fileTimeToUint64(const FILETIME& ft) {
 
 // Parses Windows PDH GPU Engine instance name:
 // "pid_1234_luid_0x00000000_0x0000E4C2_phys_0_eng_0_engtype_3D"
-bool parseLuidAndEngine(const wchar_t* instanceName, AdapterLuid& outLuid, std::wstring& outEngType) {
+bool parseLuidAndEngine(const wchar_t* instanceName, AdapterLuid& outLuid, std::wstring& outEngType, uint32_t& outPhys) {
     if (!instanceName) return false;
     const wchar_t* luidPos = std::wcsstr(instanceName, L"luid_0x");
     if (!luidPos) return false;
@@ -44,6 +44,12 @@ bool parseLuidAndEngine(const wchar_t* instanceName, AdapterLuid& outLuid, std::
     }
     outLuid.highPart = static_cast<int32_t>(high);
     outLuid.lowPart = static_cast<uint32_t>(low);
+
+    outPhys = 0;
+    if (const wchar_t* physPos = std::wcsstr(instanceName, L"_phys_")) {
+        unsigned long phys = 0;
+        if (std::swscanf(physPos, L"_phys_%lu", &phys) == 1) outPhys = static_cast<uint32_t>(phys);
+    }
 
     const wchar_t* engPos = std::wcsstr(instanceName, L"engtype_");
     if (engPos) {
@@ -160,9 +166,9 @@ double GpuMonitor::sampleCpuUsage() {
 }
 
 void GpuMonitor::sampleGpuPdhMetrics(
-    std::vector<std::pair<AdapterLuid, double>>& outUsage,
-    std::vector<std::pair<AdapterLuid, uint64_t>>& outDedicatedVramUsed,
-    std::vector<std::pair<AdapterLuid, uint64_t>>& outSharedVramUsed) {
+    std::vector<std::pair<PdhNodeKey, double>>& outUsage,
+    std::vector<std::pair<PdhNodeKey, uint64_t>>& outDedicatedVramUsed,
+    std::vector<std::pair<PdhNodeKey, uint64_t>>& outSharedVramUsed) {
     outUsage.clear();
     outDedicatedVramUsed.clear();
     outSharedVramUsed.clear();
@@ -177,8 +183,11 @@ void GpuMonitor::sampleGpuPdhMetrics(
     struct LuidKey {
         int32_t high;
         uint32_t low;
+        uint32_t node;
         bool operator<(const LuidKey& o) const {
-            return (high != o.high) ? (high < o.high) : (low < o.low);
+            if (high != o.high) return high < o.high;
+            if (low != o.low) return low < o.low;
+            return node < o.node;
         }
     };
 
@@ -198,9 +207,10 @@ void GpuMonitor::sampleGpuPdhMetrics(
                         items[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
                     AdapterLuid luid{};
                     std::wstring engType;
-                    if (!parseLuidAndEngine(items[i].szName, luid, engType)) continue;
+                    uint32_t phys = 0;
+                    if (!parseLuidAndEngine(items[i].szName, luid, engType, phys)) continue;
                     double val = std::max(0.0, items[i].FmtValue.doubleValue);
-                    perAdapterEngineSum[{luid.highPart, luid.lowPart}][engType] += val;
+                    perAdapterEngineSum[{luid.highPart, luid.lowPart, phys}][engType] += val;
                 }
                 for (const auto& [key, engines] : perAdapterEngineSum) {
                     double maxEng = 0.0;
@@ -208,14 +218,14 @@ void GpuMonitor::sampleGpuPdhMetrics(
                         (void)engName;
                         if (sumVal > maxEng) maxEng = sumVal;
                     }
-                    outUsage.emplace_back(AdapterLuid{key.low, key.high}, std::clamp(maxEng, 0.0, 100.0));
+                    outUsage.emplace_back(PdhNodeKey{AdapterLuid{key.low, key.high}, key.node}, std::clamp(maxEng, 0.0, 100.0));
                 }
             }
         }
     }
 
     // Helper for Adapter Memory counters (Dedicated Usage / Shared Usage in bytes)
-    auto readMemCounter = [&](void* counterPtr, std::vector<std::pair<AdapterLuid, uint64_t>>& dest) {
+    auto readMemCounter = [&](void* counterPtr, std::vector<std::pair<PdhNodeKey, uint64_t>>& dest) {
         if (!counterPtr) return;
         DWORD bufferSize = 0, itemCount = 0;
         PDH_STATUS st = PdhGetFormattedCounterArrayW(
@@ -235,14 +245,15 @@ void GpuMonitor::sampleGpuPdhMetrics(
                 items[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
             AdapterLuid luid{};
             std::wstring dummy;
-            if (!parseLuidAndEngine(items[i].szName, luid, dummy)) continue;
+            uint32_t phys = 0;
+            if (!parseLuidAndEngine(items[i].szName, luid, dummy, phys)) continue;
             int64_t bytes = items[i].FmtValue.largeValue;
             if (bytes > 0) {
-                perAdapterBytes[{luid.highPart, luid.lowPart}] += static_cast<uint64_t>(bytes);
+                perAdapterBytes[{luid.highPart, luid.lowPart, phys}] += static_cast<uint64_t>(bytes);
             }
         }
         for (const auto& [key, bytes] : perAdapterBytes) {
-            dest.emplace_back(AdapterLuid{key.low, key.high}, bytes);
+            dest.emplace_back(PdhNodeKey{AdapterLuid{key.low, key.high}, key.node}, bytes);
         }
     };
 
@@ -268,9 +279,9 @@ SystemTelemetrySnapshot GpuMonitor::sampleOnce() {
         snap.systemRamUsedBytes = memStatus.ullTotalPhys - memStatus.ullAvailPhys;
     }
 
-    std::vector<std::pair<AdapterLuid, double>> pdhUsage;
-    std::vector<std::pair<AdapterLuid, uint64_t>> pdhDedVram;
-    std::vector<std::pair<AdapterLuid, uint64_t>> pdhSharedVram;
+    std::vector<std::pair<PdhNodeKey, double>> pdhUsage;
+    std::vector<std::pair<PdhNodeKey, uint64_t>> pdhDedVram;
+    std::vector<std::pair<PdhNodeKey, uint64_t>> pdhSharedVram;
     sampleGpuPdhMetrics(pdhUsage, pdhDedVram, pdhSharedVram);
 
     ComPtr<IDXGIFactory4> factory;
@@ -296,12 +307,12 @@ SystemTelemetrySnapshot GpuMonitor::sampleOnce() {
             ComPtr<IDXGIAdapter3> adapter3;
             if (SUCCEEDED(factory->EnumAdapterByLuid(winLuid, __uuidof(IDXGIAdapter3), adapter3.putVoid()))) {
                 DXGI_QUERY_VIDEO_MEMORY_INFO localMem{};
-                if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localMem))) {
+                if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(gpu.dxgiNodeIndex, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localMem))) {
                     sample.vramUsageBytes = localMem.CurrentUsage;
                     sample.vramBudgetBytes = localMem.Budget;
                 }
                 DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalMem{};
-                if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalMem))) {
+                if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(gpu.dxgiNodeIndex, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalMem))) {
                     sample.sharedMemoryUsageBytes = nonLocalMem.CurrentUsage;
                     sample.sharedMemoryBudgetBytes = nonLocalMem.Budget;
                 }
@@ -311,14 +322,14 @@ SystemTelemetrySnapshot GpuMonitor::sampleOnce() {
         }
 
         // 2. System-wide VRAM usage from Windows PDH (replaces per-process 0 from DXGI)
-        for (const auto& [luid, bytes] : pdhDedVram) {
-            if (luid == gpu.luid && bytes > sample.vramUsageBytes) {
+        for (const auto& [key, bytes] : pdhDedVram) {
+            if (key.luid == gpu.luid && key.node == gpu.dxgiNodeIndex && bytes > sample.vramUsageBytes) {
                 sample.vramUsageBytes = bytes;
                 break;
             }
         }
-        for (const auto& [luid, bytes] : pdhSharedVram) {
-            if (luid == gpu.luid && bytes > sample.sharedMemoryUsageBytes) {
+        for (const auto& [key, bytes] : pdhSharedVram) {
+            if (key.luid == gpu.luid && key.node == gpu.dxgiNodeIndex && bytes > sample.sharedMemoryUsageBytes) {
                 sample.sharedMemoryUsageBytes = bytes;
                 break;
             }
@@ -330,8 +341,8 @@ SystemTelemetrySnapshot GpuMonitor::sampleOnce() {
         }
 
         // 3. Per-GPU Utilization from Windows PDH
-        for (const auto& [luid, pct] : pdhUsage) {
-            if (luid == gpu.luid) {
+        for (const auto& [key, pct] : pdhUsage) {
+            if (key.luid == gpu.luid && key.node == gpu.dxgiNodeIndex) {
                 sample.gpuUsagePercent = pct;
                 break;
             }
