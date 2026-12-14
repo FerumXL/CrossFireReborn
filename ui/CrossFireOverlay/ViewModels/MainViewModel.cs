@@ -52,6 +52,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
     partial void OnRuntimeStateKeyChanged(string value) => OnPropertyChanged(nameof(RuntimeStateBrush));
 
     // Runtime & Status Bar (Explicit UI States: Stopped, Starting, Active, Error)
+    [ObservableProperty] private string _trialText = "Проба режимов: выключена — второй карты нет или многокарточный режим не включён (CFR_EXPERIMENTAL_MULTI_GPU=1)";
+    private ulong _lastTrialCountSeen;
+    private string _lastTrialTime = "ещё не было";
+    [ObservableProperty] private bool _isDualMeasureRunning;
+    [ObservableProperty] private string _dualMeasureText = "Замер ещё не запускался. Нужна пара видеокарт; на одной карте измеряется только пропускная способность.";
+    [ObservableProperty] private string _dualMeasureReportPath = string.Empty;
+    [ObservableProperty] private int _textureQualityIndex;
+    [ObservableProperty] private int _textureTrimThresholdPercent = 85;
+    [ObservableProperty] private string _textureTrimText = "Качество текстур: выключено — слой ничего не меняет";
+    public ObservableCollection<string> TextureQualityOptions { get; } = new() { "Выкл (по умолчанию)", "Мягко (−1 уровень mip у больших текстур)", "Сильно (−2 уровня mip)" };
+    [ObservableProperty] private string _memPriorityText = "Игра не запущена — приоритеты памяти не измеряются";
     [ObservableProperty] private bool _isRuntimeActive;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isStartingRuntime;
@@ -343,6 +354,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ApplySchedulerDecision(SchedulerDecisionDto dec)
     {
         SchedulerDecision = dec;
+        if (dec.TrialCount != _lastTrialCountSeen)
+        {
+            _lastTrialCountSeen = dec.TrialCount;
+            _lastTrialTime = DateTime.Now.ToString("HH:mm:ss");
+        }
+        TrialText = $"Проба режимов: {dec.TrialSummary} • фаза: {dec.TrialPhase} • проб: {dec.TrialCount}, откатов: {dec.TrialRollbacks} • последняя проба: {_lastTrialTime}";
         if (!IsTestRenderRunning)
         {
             RenderModeHeader = dec.ActiveStrategyDisplay;
@@ -351,6 +368,68 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 ? $"AFR: {dec.AfrRatioLabel} • Policy: {dec.TemporalPolicy}"
                 : dec.Reason;
         }
+    }
+
+    [RelayCommand]
+    private async Task RunDualMeasureAsync()
+    {
+        if (!IsRuntimeActive)
+        {
+            Notifications.Push(NotificationSeverity.Warning, "Runtime не запущен", "Сначала запустите Runtime на вкладке Overview.", autoDismiss: true);
+            return;
+        }
+        if (IsDualMeasureRunning) return;
+        IsDualMeasureRunning = true;
+        DualMeasureText = "Замер идёт: пропускная способность, пересылка кадра 1080p, AFR в тестовой сцене...";
+        try
+        {
+            var init = await _ipc.StartDualMeasureAsync();
+            if (init is null) { DualMeasureText = "Не удалось запустить замер."; return; }
+            DualGpuMeasureDto? last = init;
+            for (int i = 0; i < 240; i++)
+            {
+                await Task.Delay(500);
+                var cur = await _ipc.GetDualMeasureAsync();
+                if (cur is null) break;
+                last = cur;
+                if (cur.Running) { DualMeasureText = $"Замер идёт: {cur.Progress}"; continue; }
+                if (cur.Finished) break;
+            }
+            if (last is { Finished: true })
+            {
+                DualMeasureReportPath = last.ReportMarkdownPath;
+                var sb = new System.Text.StringBuilder();
+                sb.Append($"GPU 0 «{last.Gpu0Name}»: в память {last.Gpu0HostToDeviceGBs:F2} ГБ/с, из памяти {last.Gpu0DeviceToHostGBs:F2} ГБ/с.");
+                if (last.HasGpu1)
+                {
+                    sb.Append($" GPU 1 «{last.Gpu1Name}»: в память {last.Gpu1HostToDeviceGBs:F2} ГБ/с, из памяти {last.Gpu1DeviceToHostGBs:F2} ГБ/с.");
+                    sb.Append($" Пересылка кадра 1080p: {last.FrameTransferMs:F1} мс. Single {last.SingleFps:F0} FPS, AFR {last.AfrFps:F0} FPS, прирост {last.ScalingPct:F1}% (предел пары {last.TheoreticalMaxPct:F0}%).");
+                }
+                sb.Append(' ').Append(last.Verdict);
+                DualMeasureText = sb.ToString();
+                Notifications.Push(last.GoalReached ? NotificationSeverity.Success : NotificationSeverity.Info,
+                    "Замер для двух карт завершён", last.Verdict, autoDismiss: true);
+            }
+            else
+            {
+                DualMeasureText = "Замер не завершён.";
+            }
+        }
+        finally
+        {
+            IsDualMeasureRunning = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenDualMeasureReport()
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(DualMeasureReportPath) && System.IO.File.Exists(DualMeasureReportPath))
+                System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{DualMeasureReportPath}\"");
+        }
+        catch { }
     }
 
     [RelayCommand]
@@ -667,6 +746,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsVulkanLayerConnected = gf.LayerConnected;
         if (gf.LayerConnected)
         {
+            var tt = gf.LayerTextureTrim;
+            if (tt is null || tt.Quality == 0)
+                TextureTrimText = "Качество текстур: выключено — слой ничего не меняет";
+            else
+                TextureTrimText = $"Качество текстур: {(tt.Quality == 1 ? "мягко" : "сильно")} с {tt.ThresholdPct}% заполнения VRAM • урезано текстур: {tt.Images} • экономия ≈ {tt.SavedBytes / 1048576.0:F0} МБ";
+            var mp = gf.LayerMemPriority;
+            if (mp is null || !mp.Active)
+                MemPriorityText = "Игра не включила VK_EXT_memory_priority — приоритеты не назначаются (слой ничего не меняет)";
+            else
+                MemPriorityText = $"Приоритеты аллокаций: высокий {mp.HighCount} ({mp.HighBytes / 1048576.0:F0} МБ) • обычный {mp.NormalCount} ({mp.NormalBytes / 1048576.0:F0} МБ) • низкий {mp.LowCount} ({mp.LowBytes / 1048576.0:F0} МБ) • добавлено слоем {mp.Injected}, задано игрой {mp.GameProvided}";
             double g0Mb = gf.LayerVramGpu0Bytes / (1024.0 * 1024.0);
             double g1Mb = gf.LayerVramGpu1Bytes / (1024.0 * 1024.0);
             VulkanLayerBadgeText = $"{gf.LayerStrategy} • GPU {gf.LayerActiveGpuCount}/{Math.Max(1, DetectedGpus.Count)}" +
@@ -1730,6 +1819,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ColdCacheMaxMb = def.ColdCacheMaxMb;
             ColdCacheSliderMb = def.ColdCacheMaxMb;
             VramPressureThresholdPercent = def.VramPressureThresholdPercent;
+            TextureQualityIndex = def.TextureQuality;
+            TextureTrimThresholdPercent = def.TextureTrimThresholdPercent;
             FrameProtectionEnabled = def.FrameProtectionEnabled;
             HysteresisEnabled = def.HysteresisEnabled;
             ShowToastNotifications = def.ShowToastNotifications;
@@ -2082,6 +2173,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ColdCacheMaxMb = s.ColdCacheMaxMb;
             ColdCacheSliderMb = Math.Clamp(s.ColdCacheMaxMb, 0, 1024);
             VramPressureThresholdPercent = s.VramPressureThresholdPercent;
+            TextureQualityIndex = Math.Clamp(s.TextureQuality, 0, 2);
+            TextureTrimThresholdPercent = s.TextureTrimThresholdPercent;
             FrameProtectionEnabled = s.FrameProtectionEnabled;
             HysteresisEnabled = s.HysteresisEnabled;
             ShowToastNotifications = s.ShowToastNotifications;
@@ -2115,6 +2208,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ActiveProfile = SelectedActiveProfile,
         ColdCacheMaxMb = ColdCacheMaxMb,
         VramPressureThresholdPercent = VramPressureThresholdPercent,
+        TextureQuality = TextureQualityIndex,
+        TextureTrimThresholdPercent = TextureTrimThresholdPercent,
         FrameProtectionEnabled = FrameProtectionEnabled,
         HysteresisEnabled = HysteresisEnabled,
         ShowToastNotifications = ShowToastNotifications,

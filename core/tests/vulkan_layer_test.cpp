@@ -23,6 +23,8 @@
 #include "cfr/vram/BasicVramManager.h"
 
 #include "../layer/HandleMapper.h"
+#include "../layer/MemoryPriority.h"
+#include "../layer/TextureTrim.h"
 #include "../layer/ShadowGpuContext.h"
 
 #define CFR_CHECK(cond)                                                                           \
@@ -318,6 +320,135 @@ void testHardwareShadowExecutionSpilloverAndBudget() {
     std::cout << "  PASS\n";
 }
 
+
+void testMemoryPriorityPolicy() {
+    std::cout << "[Test 6] VK_EXT_memory_priority policy: class by usage/size, priorities, buckets, pNext lookup, IPC telemetry...\n";
+    using namespace cfr::layer;
+    CFR_CHECK(classifyImage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 1 << 20) == AllocClass::DepthStencil);
+    CFR_CHECK(classifyImage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 64u << 20) == AllocClass::RenderTarget);
+    CFR_CHECK(classifyImage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 1u << 20) == AllocClass::Texture);
+    CFR_CHECK(classifyImage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 32u << 20) == AllocClass::LargeTexture);
+    CFR_CHECK(classifyImage(VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 1u << 20) == AllocClass::Unknown);
+
+    // Render targets must outrank everything; big textures must be the first to be demoted.
+    float depth = selectMemoryPriority(AllocClass::DepthStencil, 0);
+    float rt = selectMemoryPriority(AllocClass::RenderTarget, 0);
+    float buf = selectMemoryPriority(AllocClass::Buffer, 1u << 20);
+    float tex = selectMemoryPriority(AllocClass::Texture, 0);
+    float big = selectMemoryPriority(AllocClass::LargeTexture, 0);
+    CFR_CHECK(depth >= rt && rt > buf && buf > tex && tex > big);
+    CFR_CHECK(big >= 0.0f && depth <= 1.0f);
+    CFR_CHECK(bucketOf(depth) == PriorityBucket::High && bucketOf(tex) == PriorityBucket::Normal && bucketOf(big) == PriorityBucket::Low);
+
+    PriorityStats st;
+    st.record(depth, 100);
+    st.record(big, 50);
+    st.record(big, 25);
+    CFR_CHECK(st.count[0].load() == 1 && st.count[2].load() == 2 && st.bytes[2].load() == 75);
+
+    VkMemoryPriorityAllocateInfoEXT pr{VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT, nullptr, 0.3f};
+    VkMemoryDedicatedAllocateInfo ded{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, &pr, VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ded, 4096, 0};
+    CFR_CHECK(findPriorityInfo(&ai) == &pr);
+    CFR_CHECK(findDedicatedInfo(&ai) == &ded);
+    ai.pNext = nullptr;
+    CFR_CHECK(findPriorityInfo(&ai) == nullptr && findDedicatedInfo(&ai) == nullptr);
+
+    // IPC: the layer's memPriority block reaches GameFpsMetrics.
+    cfr::HardwareManager hw;
+    cfr::GpuMonitor mon(hw);
+    cfr::BasicVramManager vram;
+    cfr::GameFpsMonitor gfMon;
+    cfr::NamedPipeServer ipc(hw, mon, vram, R"(\\.\pipe\CrossFireLayerTestPipe2)",
+                             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &gfMon);
+    auto r = nlohmann::json::parse(ipc.handleRequestJson(
+        R"({"cmd":"layer_heartbeat","pid":77,"exeName":"game.exe","width":1920,"height":1080,"instantFps":60.0,"avgFps":60.0,"low1PercentFps":50.0,"low01PercentFps":40.0,"frameTimeMs":16.6,"framesCaptured":10,"fsrActive":false,"vramTrackedBytes":1000,"activeGpuCount":1,"layerStrategy":"Single GPU","memPriority":{"active":true,"highCount":3,"normalCount":5,"lowCount":2,"highBytes":300,"normalBytes":500,"lowBytes":200,"gameProvided":1,"injected":9}})"));
+    CFR_CHECK(r.value("ok", false));
+    auto m = gfMon.getMetrics();
+    CFR_CHECK(m.layerMemPriority.active && m.layerMemPriority.lowCount == 2 && m.layerMemPriority.injected == 9 &&
+              m.layerMemPriority.highBytes == 300 && m.layerMemPriority.gameProvided == 1);
+    std::cout << "  PASS\n";
+}
+
+
+void testTextureTrimPolicyAndRemap() {
+    std::cout << "[Test 7] Texture quality policy: eligibility, thresholds, region/range remapping...\n";
+    using namespace cfr::layer;
+    TrimImageDesc big;
+    big.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    big.extent = {2048, 2048, 1};
+    big.mipLevels = 12;
+
+    CFR_CHECK(decideTrimLevels(big, TextureQuality::Off, 99, 85, true) == 0);
+    CFR_CHECK(decideTrimLevels(big, TextureQuality::Soft, 84, 85, true) == 0);     // below the pressure threshold
+    CFR_CHECK(decideTrimLevels(big, TextureQuality::Soft, 85, 85, true) == 1);
+    CFR_CHECK(decideTrimLevels(big, TextureQuality::Strong, 90, 85, true) == 2);
+    CFR_CHECK(decideTrimLevels(big, TextureQuality::Strong, 90, 85, false) == 0);   // game uses commands we cannot remap
+
+    TrimImageDesc small = big; small.extent = {512, 512, 1};                        // ~1.4 MB, not worth it
+    CFR_CHECK(decideTrimLevels(small, TextureQuality::Strong, 99, 85, true) == 0);
+    TrimImageDesc rt = big; rt.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;        // render target
+    CFR_CHECK(decideTrimLevels(rt, TextureQuality::Strong, 99, 85, true) == 0);
+    TrimImageDesc stor = big; stor.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    CFR_CHECK(decideTrimLevels(stor, TextureQuality::Strong, 99, 85, true) == 0);
+    TrimImageDesc src = big; src.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;         // mip generation / readback
+    CFR_CHECK(decideTrimLevels(src, TextureQuality::Strong, 99, 85, true) == 0);
+    CFR_CHECK(decideTrimLevels(src, TextureQuality::Strong, 99, 85, true, true) == 2); // lab flag only
+    TrimImageDesc cube = big; cube.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    CFR_CHECK(decideTrimLevels(cube, TextureQuality::Strong, 99, 85, true) == 0);
+    TrimImageDesc sparse = big; sparse.flags = VK_IMAGE_CREATE_SPARSE_BINDING_BIT;
+    CFR_CHECK(decideTrimLevels(sparse, TextureQuality::Strong, 99, 85, true) == 0);
+    TrimImageDesc ms = big; ms.samples = VK_SAMPLE_COUNT_4_BIT;
+    CFR_CHECK(decideTrimLevels(ms, TextureQuality::Strong, 99, 85, true) == 0);
+    TrimImageDesc linear = big; linear.tiling = VK_IMAGE_TILING_LINEAR;
+    CFR_CHECK(decideTrimLevels(linear, TextureQuality::Strong, 99, 85, true) == 0);
+    TrimImageDesc fewMips = big; fewMips.mipLevels = 4;                              // would leave < 3 levels at k=2
+    CFR_CHECK(decideTrimLevels(fewMips, TextureQuality::Strong, 99, 85, true) == 1);
+    TrimImageDesc tooFlat = big; tooFlat.extent = {4096, 64, 1};                     // thin: would drop below 64 px
+    CFR_CHECK(decideTrimLevels(tooFlat, TextureQuality::Soft, 99, 85, true) == 0);
+
+    auto e = trimExtent({2048, 1024, 1}, 2);
+    CFR_CHECK(e.width == 512 && e.height == 256 && e.depth == 1);
+
+    VkBufferImageCopy r{};
+    r.imageSubresource.mipLevel = 0;
+    CFR_CHECK(!remapBufferImageRegion(r, 1));        // dropped level -> region skipped
+    r.imageSubresource.mipLevel = 3;
+    CFR_CHECK(remapBufferImageRegion(r, 2) && r.imageSubresource.mipLevel == 1);
+
+    uint32_t base = 0, cnt = 12;                     // whole chain
+    CFR_CHECK(remapMipRange(base, cnt, 2) && base == 0 && cnt == 10);
+    base = 1; cnt = 3;                               // original levels 1..3, k=2 -> new levels 0..1
+    CFR_CHECK(remapMipRange(base, cnt, 2) && base == 0 && cnt == 2);
+    base = 5; cnt = 2;                               // original 5..6 -> new 3..4
+    CFR_CHECK(remapMipRange(base, cnt, 2) && base == 3 && cnt == 2);
+    base = 0; cnt = 2;                               // only dropped levels
+    CFR_CHECK(!remapMipRange(base, cnt, 2));
+    base = 4; cnt = VK_REMAINING_MIP_LEVELS;
+    CFR_CHECK(remapMipRange(base, cnt, 2) && base == 2 && cnt == VK_REMAINING_MIP_LEVELS);
+    base = 1; cnt = 1;
+    clampToFirstLevel(base, cnt);
+    CFR_CHECK(base == 0 && cnt == 1);
+
+    // IPC: Core stores the quality setting and hands it to the layer in every heartbeat reply; layer stats come back.
+    cfr::HardwareManager hw;
+    cfr::GpuMonitor mon(hw);
+    cfr::BasicVramManager vram;
+    cfr::GameFpsMonitor gfMon;
+    cfr::NamedPipeServer ipc(hw, mon, vram, R"(\\.\pipe\CrossFireLayerTestPipe3)",
+                             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &gfMon);
+    auto rq = nlohmann::json::parse(ipc.handleRequestJson(R"({"cmd":"layer_set_texture_quality","quality":2,"thresholdPct":80})"));
+    CFR_CHECK(rq.value("ok", false) && rq.value("textureQuality", -1) == 2 && rq.value("trimThresholdPct", 0u) == 80u);
+    auto rh = nlohmann::json::parse(ipc.handleRequestJson(
+        R"({"cmd":"layer_heartbeat","pid":77,"exeName":"game.exe","width":1920,"height":1080,"instantFps":60.0,"avgFps":60.0,"low1PercentFps":50.0,"low01PercentFps":40.0,"frameTimeMs":16.6,"framesCaptured":10,"fsrActive":false,"vramTrackedBytes":1000,"activeGpuCount":1,"layerStrategy":"Single GPU","textureTrim":{"quality":2,"thresholdPct":80,"images":7,"savedBytes":123456,"deviceLocalBytes":999}})"));
+    CFR_CHECK(rh.value("textureQuality", -1) == 2 && rh.value("trimThresholdPct", 0u) == 80u);
+    auto tm = gfMon.getMetrics().layerTextureTrim;
+    CFR_CHECK(tm.images == 7 && tm.savedBytes == 123456 && tm.quality == 2);
+    auto rq2 = nlohmann::json::parse(ipc.handleRequestJson(R"({"cmd":"layer_set_texture_quality","quality":9})"));
+    CFR_CHECK(rq2.value("textureQuality", -1) == 2);   // out-of-range values are clamped
+    std::cout << "  PASS\n";
+}
+
 } // namespace
 
 int main() {
@@ -327,6 +458,8 @@ int main() {
     testLayerIpcAndLiveStrategyPush();
     testHandleMapperDirtyRangesAndAllStrategies();
     testHardwareShadowExecutionSpilloverAndBudget();
+    testMemoryPriorityPolicy();
+    testTextureTrimPolicyAndRemap();
     std::cout << "=== ALL VULKAN LAYER TESTS PASSED ===\n";
     return 0;
 }

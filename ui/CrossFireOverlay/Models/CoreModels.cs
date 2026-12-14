@@ -404,6 +404,55 @@ public sealed class FrameMetricsDto
     [JsonPropertyName("splitCompare")] public bool SplitCompare { get; set; } = true;
 }
 
+public sealed class LayerMemPriorityDto
+{
+    [JsonPropertyName("active")] public bool Active { get; set; }
+    [JsonPropertyName("highCount")] public ulong HighCount { get; set; }
+    [JsonPropertyName("normalCount")] public ulong NormalCount { get; set; }
+    [JsonPropertyName("lowCount")] public ulong LowCount { get; set; }
+    [JsonPropertyName("highBytes")] public ulong HighBytes { get; set; }
+    [JsonPropertyName("normalBytes")] public ulong NormalBytes { get; set; }
+    [JsonPropertyName("lowBytes")] public ulong LowBytes { get; set; }
+    [JsonPropertyName("gameProvided")] public ulong GameProvided { get; set; }
+    [JsonPropertyName("injected")] public ulong Injected { get; set; }
+}
+
+public sealed class DualGpuMeasureDto
+{
+    [JsonPropertyName("running")] public bool Running { get; set; }
+    [JsonPropertyName("finished")] public bool Finished { get; set; }
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("progress")] public string Progress { get; set; } = string.Empty;
+    [JsonPropertyName("error")] public string Error { get; set; } = string.Empty;
+    [JsonPropertyName("gpu0Name")] public string Gpu0Name { get; set; } = string.Empty;
+    [JsonPropertyName("gpu1Name")] public string Gpu1Name { get; set; } = string.Empty;
+    [JsonPropertyName("hasGpu1")] public bool HasGpu1 { get; set; }
+    [JsonPropertyName("gpu0HostToDeviceGBs")] public double Gpu0HostToDeviceGBs { get; set; }
+    [JsonPropertyName("gpu0DeviceToHostGBs")] public double Gpu0DeviceToHostGBs { get; set; }
+    [JsonPropertyName("gpu1HostToDeviceGBs")] public double Gpu1HostToDeviceGBs { get; set; }
+    [JsonPropertyName("gpu1DeviceToHostGBs")] public double Gpu1DeviceToHostGBs { get; set; }
+    [JsonPropertyName("frameTransferMs")] public double FrameTransferMs { get; set; }
+    [JsonPropertyName("gpu0FrameMs")] public double Gpu0FrameMs { get; set; }
+    [JsonPropertyName("gpu1FrameMs")] public double Gpu1FrameMs { get; set; }
+    [JsonPropertyName("singleFps")] public double SingleFps { get; set; }
+    [JsonPropertyName("afrFps")] public double AfrFps { get; set; }
+    [JsonPropertyName("scalingPct")] public double ScalingPct { get; set; }
+    [JsonPropertyName("theoreticalMaxPct")] public double TheoreticalMaxPct { get; set; }
+    [JsonPropertyName("goalReached")] public bool GoalReached { get; set; }
+    [JsonPropertyName("verdict")] public string Verdict { get; set; } = string.Empty;
+    [JsonPropertyName("reportJsonPath")] public string ReportJsonPath { get; set; } = string.Empty;
+    [JsonPropertyName("reportMarkdownPath")] public string ReportMarkdownPath { get; set; } = string.Empty;
+}
+
+public sealed class LayerTextureTrimDto
+{
+    [JsonPropertyName("quality")] public int Quality { get; set; }
+    [JsonPropertyName("thresholdPct")] public uint ThresholdPct { get; set; } = 85;
+    [JsonPropertyName("images")] public ulong Images { get; set; }
+    [JsonPropertyName("savedBytes")] public ulong SavedBytes { get; set; }
+    [JsonPropertyName("deviceLocalBytes")] public ulong DeviceLocalBytes { get; set; }
+}
+
 public sealed class GameFpsMetricsDto
 {
     [JsonPropertyName("active")] public bool Active { get; set; }
@@ -422,6 +471,8 @@ public sealed class GameFpsMetricsDto
     [JsonPropertyName("layerVramGpu0Bytes")] public ulong LayerVramGpu0Bytes { get; set; }
     [JsonPropertyName("layerVramGpu1Bytes")] public ulong LayerVramGpu1Bytes { get; set; }
     [JsonPropertyName("layerOffloadedCount")] public uint LayerOffloadedCount { get; set; }
+    [JsonPropertyName("layerMemPriority")] public LayerMemPriorityDto? LayerMemPriority { get; set; }
+    [JsonPropertyName("layerTextureTrim")] public LayerTextureTrimDto? LayerTextureTrim { get; set; }
     [JsonPropertyName("activeProvider")] public string ActiveProvider { get; set; } = "None";
     [JsonPropertyName("statusMessage")] public string StatusMessage { get; set; } = string.Empty;
     [JsonPropertyName("instantFps")] public double InstantFps { get; set; }
@@ -504,6 +555,13 @@ public sealed class SchedulerDecisionDto
     [JsonPropertyName("gpu1EffectiveEmaMs")] public double Gpu1EffectiveEmaMs { get; set; }
     [JsonPropertyName("pacedPresentIntervalMs")] public double PacedPresentIntervalMs { get; set; }
     [JsonPropertyName("switchCount")] public ulong SwitchCount { get; set; }
+    [JsonPropertyName("trialPhase")] public string TrialPhase { get; set; } = "Disabled";
+    [JsonPropertyName("trialSummary")] public string TrialSummary { get; set; } = string.Empty;
+    [JsonPropertyName("trialBaselineFps")] public double TrialBaselineFps { get; set; }
+    [JsonPropertyName("trialCandidateFps")] public double TrialCandidateFps { get; set; }
+    [JsonPropertyName("trialGainPct")] public double TrialGainPct { get; set; }
+    [JsonPropertyName("trialCount")] public ulong TrialCount { get; set; }
+    [JsonPropertyName("trialRollbacks")] public ulong TrialRollbacks { get; set; }
     [JsonPropertyName("reason")] public string Reason { get; set; } = string.Empty;
 
     public double ComputePressurePct => Math.Clamp(ComputePressure * 100.0, 0.0, 100.0);
@@ -553,6 +611,9 @@ public sealed class AppSettingsModel
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public uint? PreferredPrimaryGpuId { get; set; }
     public uint? PreferredSecondaryGpuId { get; set; }
+    /// <summary>0 = Off, 1 = Soft (drop 1 top mip of big textures), 2 = Strong (drop 2). Applies only under VRAM pressure.</summary>
+    public int TextureQuality { get; set; } = 0;
+    public int TextureTrimThresholdPercent { get; set; } = 85;
 }
 
 public sealed class GameProfileModel

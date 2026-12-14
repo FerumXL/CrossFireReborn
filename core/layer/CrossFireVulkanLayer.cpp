@@ -32,7 +32,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <unordered_set>
 #include "HandleMapper.h"
+#include "MemoryPriority.h"
+#include "TextureTrim.h"
 #include "ShadowGpuContext.h"
 
 using json = nlohmann::json;
@@ -418,6 +421,14 @@ struct LayerSharedState {
     std::atomic<bool> capAfrAllowed{false};
     std::atomic<uint64_t> frameCounter{0};
     std::atomic<bool> ipcRunning{false};
+    cfr::layer::PriorityStats memPriority;
+    // Texture quality under VRAM pressure (top mip levels of big sampled textures are dropped).
+    std::atomic<int> textureQuality{0};            // cfr::layer::TextureQuality
+    std::atomic<uint32_t> trimThresholdPct{85};
+    std::atomic<uint64_t> trimmedImages{0};
+    std::atomic<uint64_t> trimSavedBytes{0};
+    std::atomic<uint64_t> deviceLocalBytes{0};
+    std::atomic<bool> testAllowTransferSrc{false};
 
     mutable std::mutex fpsMutex;
     std::deque<double> frameTimesMs;
@@ -545,7 +556,25 @@ void ipcBackgroundLoop() {
                     {"vramGpu1Bytes", gState.shadowVramOffloadedBytes.load()},
                     {"offloadedCount", gState.shadowOffloadedCount.load()},
                     {"activeGpuCount", gState.activeGpuCount.load()},
-                    {"layerStrategy", cfr::layer::toString(static_cast<cfr::layer::LayerMultiGpuMode>(gState.activeMode.load()))}
+                    {"layerStrategy", cfr::layer::toString(static_cast<cfr::layer::LayerMultiGpuMode>(gState.activeMode.load()))},
+                    {"textureTrim", {
+                        {"quality", gState.textureQuality.load()},
+                        {"thresholdPct", gState.trimThresholdPct.load()},
+                        {"images", gState.trimmedImages.load()},
+                        {"savedBytes", gState.trimSavedBytes.load()},
+                        {"deviceLocalBytes", gState.deviceLocalBytes.load()}
+                    }},
+                    {"memPriority", {
+                        {"active", gState.memPriority.extensionActive.load()},
+                        {"highCount", gState.memPriority.count[0].load()},
+                        {"normalCount", gState.memPriority.count[1].load()},
+                        {"lowCount", gState.memPriority.count[2].load()},
+                        {"highBytes", gState.memPriority.bytes[0].load()},
+                        {"normalBytes", gState.memPriority.bytes[1].load()},
+                        {"lowBytes", gState.memPriority.bytes[2].load()},
+                        {"gameProvided", gState.memPriority.gameProvided.load()},
+                        {"injected", gState.memPriority.injected.load()}
+                    }}
                 };
                 std::string line = req.dump() + "\n";
                 DWORD written = 0;
@@ -557,6 +586,8 @@ void ipcBackgroundLoop() {
                             auto resp = json::parse(std::string(buf, readBytes));
                             if (resp.value("ok", false)) {
                                 gState.fsrEnabled.store(resp.value("fsrEnabled", false));
+                                gState.textureQuality.store(std::clamp(resp.value("textureQuality", 0), 0, 2));
+                                gState.trimThresholdPct.store(std::clamp<uint32_t>(resp.value("trimThresholdPct", 85u), 1u, 100u));
                                 float sh = resp.value("rcasSharpness", 0.75f);
                                 gState.rcasSharpness.store(std::clamp(sh, 0.0f, 1.0f));
                                 if (resp.contains("strategy") && resp["strategy"].is_string()) {
@@ -729,6 +760,18 @@ struct DeviceData {
     std::mutex mutex;
     std::unordered_map<VkSwapchainKHR, SwapchainInfo> swapchains;
     std::unordered_map<VkDeviceMemory, uint64_t> memAllocSizes;
+    std::unordered_map<VkImage, cfr::layer::AllocClass> imageClass;
+    struct TrimRec { uint32_t levels = 0; uint32_t origMips = 0; };
+    std::unordered_map<VkImage, TrimRec> trimmed;
+    std::atomic<size_t> trimmedCount{0};
+    std::unordered_set<VkDeviceMemory> deviceLocalMem;
+    bool trimSafe = true; // false when the game uses features whose commands we do not remap (maintenance5, host image copy)
+    PFN_vkCmdBlitImage cmdBlitImage = nullptr;
+    PFN_vkCmdCopyBufferToImage2 cmdCopyBufferToImage2 = nullptr;
+    PFN_vkCmdCopyImage2 cmdCopyImage2 = nullptr;
+    PFN_vkCmdBlitImage2 cmdBlitImage2 = nullptr;
+    PFN_vkCmdPipelineBarrier2 cmdPipelineBarrier2 = nullptr;
+    bool memPriorityEnabled = false; // game enabled VK_EXT_memory_priority AND its feature bit
     cfr::layer::HandleMapper handleMapper;
     cfr::layer::ShadowGpuContext shadowCtx;
     cfr::layer::CapabilityGateResult capGate;
@@ -1134,6 +1177,12 @@ VKAPI_ATTR VkResult VKAPI_CALL cfr_vkCreateDevice(
     dd->cmdDrawIndirect = reinterpret_cast<PFN_vkCmdDrawIndirect>(load("vkCmdDrawIndirect"));
     dd->cmdDrawIndexedIndirect = reinterpret_cast<PFN_vkCmdDrawIndexedIndirect>(load("vkCmdDrawIndexedIndirect"));
     dd->cmdDispatch = reinterpret_cast<PFN_vkCmdDispatch>(load("vkCmdDispatch"));
+    dd->cmdBlitImage = reinterpret_cast<PFN_vkCmdBlitImage>(load("vkCmdBlitImage"));
+    auto load2 = [&](const char* core, const char* khr) { auto f = load(core); return f ? f : load(khr); };
+    dd->cmdCopyBufferToImage2 = reinterpret_cast<PFN_vkCmdCopyBufferToImage2>(load2("vkCmdCopyBufferToImage2", "vkCmdCopyBufferToImage2KHR"));
+    dd->cmdCopyImage2 = reinterpret_cast<PFN_vkCmdCopyImage2>(load2("vkCmdCopyImage2", "vkCmdCopyImage2KHR"));
+    dd->cmdBlitImage2 = reinterpret_cast<PFN_vkCmdBlitImage2>(load2("vkCmdBlitImage2", "vkCmdBlitImage2KHR"));
+    dd->cmdPipelineBarrier2 = reinterpret_cast<PFN_vkCmdPipelineBarrier2>(load2("vkCmdPipelineBarrier2", "vkCmdPipelineBarrier2KHR"));
 
     // Record compute-capable queue family from the device create info
     if (pCreateInfo && pCreateInfo->queueCreateInfoCount > 0) {
@@ -1166,6 +1215,20 @@ VKAPI_ATTR VkResult VKAPI_CALL cfr_vkCreateDevice(
                     dd->requestedExts.emplace_back(pCreateInfo->ppEnabledExtensionNames[i]);
                 }
             }
+        }
+        {
+            bool hasExt = false;
+            for (const auto& e : dd->requestedExts) if (e == VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME) hasExt = true;
+            bool hasFeature = false;
+            if (const void* f = cfr::layer::findInChain(pCreateInfo->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT)) {
+                hasFeature = static_cast<const VkPhysicalDeviceMemoryPriorityFeaturesEXT*>(f)->memoryPriority == VK_TRUE;
+            }
+            for (const auto& e : dd->requestedExts) {
+                if (e == VK_KHR_MAINTENANCE_5_EXTENSION_NAME || e == VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME) dd->trimSafe = false;
+            }
+            dd->memPriorityEnabled = hasExt && hasFeature;
+            layerLog(std::string("VK_EXT_memory_priority: ext=") + (hasExt ? "yes" : "no") + " feature=" + (hasFeature ? "yes" : "no"));
+            if (dd->memPriorityEnabled) gState.memPriority.extensionActive.store(true);
         }
         // Defer Shadow GPU 1 creation until AFTER vkCreateDevice returns so vulkan-1.dll's loader_lock is released!
         if (shouldBypassCurrentProcess() || gInShadowInit) {
@@ -1253,10 +1316,48 @@ VKAPI_ATTR VkResult VKAPI_CALL cfr_vkAllocateMemory(
         if (it != gDevices.end()) dd = it->second;
     }
     if (!dd || !dd->allocateMemory) return VK_ERROR_DEVICE_LOST;
-    VkResult r = dd->allocateMemory(device, pAllocateInfo, pAllocator, pMemory);
+
+    // VK_EXT_memory_priority: only when the game itself enabled the extension and its feature (we never change
+    // the device's feature set). If the game already supplied a priority we keep it and only count it.
+    VkMemoryAllocateInfo patched{};
+    VkMemoryPriorityAllocateInfoEXT prio{};
+    const VkMemoryAllocateInfo* useInfo = pAllocateInfo;
+    if (pAllocateInfo && !shouldBypassCurrentProcess() && dd->memPriorityEnabled) {
+        if (const auto* gameP = cfr::layer::findPriorityInfo(pAllocateInfo)) {
+            gState.memPriority.gameProvided.fetch_add(1);
+            gState.memPriority.record(gameP->priority, pAllocateInfo->allocationSize);
+        } else {
+            cfr::layer::AllocClass cls = cfr::layer::AllocClass::GenericPool;
+            if (const auto* ded = cfr::layer::findDedicatedInfo(pAllocateInfo)) {
+                if (ded->image != VK_NULL_HANDLE) {
+                    std::lock_guard<std::mutex> lk(dd->mutex);
+                    auto ic = dd->imageClass.find(ded->image);
+                    if (ic != dd->imageClass.end()) cls = ic->second;
+                } else if (ded->buffer != VK_NULL_HANDLE) {
+                    cls = cfr::layer::AllocClass::Buffer;
+                }
+            }
+            prio.sType = VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT;
+            prio.pNext = pAllocateInfo->pNext;
+            prio.priority = cfr::layer::selectMemoryPriority(cls, pAllocateInfo->allocationSize);
+            patched = *pAllocateInfo;
+            patched.pNext = &prio;
+            useInfo = &patched;
+            gState.memPriority.injected.fetch_add(1);
+            gState.memPriority.record(prio.priority, pAllocateInfo->allocationSize);
+        }
+    }
+    VkResult r = dd->allocateMemory(device, useInfo, pAllocator, pMemory);
     if (r == VK_SUCCESS && pAllocateInfo && pMemory && !shouldBypassCurrentProcess()) {
         std::lock_guard<std::mutex> lock(dd->mutex);
         dd->memAllocSizes[*pMemory] = pAllocateInfo->allocationSize;
+        if (pAllocateInfo->memoryTypeIndex < dd->memProps.memoryTypeCount) {
+            uint32_t heap = dd->memProps.memoryTypes[pAllocateInfo->memoryTypeIndex].heapIndex;
+            if (heap < dd->memProps.memoryHeapCount && (dd->memProps.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) {
+                dd->deviceLocalMem.insert(*pMemory);
+                gState.deviceLocalBytes.fetch_add(pAllocateInfo->allocationSize);
+            }
+        }
         uint64_t newTotal = gState.vramAllocatedBytes.fetch_add(pAllocateInfo->allocationSize) + pAllocateInfo->allocationSize;
 
         // Pool Spillover: when GPU 0 VRAM pressure crosses threshold in Capacity/Auto/DualPost/Hybrid,
@@ -1298,6 +1399,10 @@ VKAPI_ATTR void VKAPI_CALL cfr_vkFreeMemory(
         if (it != dd->memAllocSizes.end()) {
             uint64_t sz = it->second;
             dd->memAllocSizes.erase(it);
+            if (dd->deviceLocalMem.erase(memory)) {
+                uint64_t dl = gState.deviceLocalBytes.load();
+                gState.deviceLocalBytes.store(dl > sz ? dl - sz : 0);
+            }
             uint64_t cur = gState.vramAllocatedBytes.load();
             gState.vramAllocatedBytes.store(cur > sz ? (cur - sz) : 0);
         }
@@ -1480,6 +1585,8 @@ DeviceData* findDeviceData(void* handle) {
     return it != gDevices.end() ? it->second : nullptr;
 }
 
+uint32_t trimLevelsOf(DeviceData* dd, VkImage img);
+
 bool isAfrMirroringActive(const DeviceData* dd) {
     if (!experimentalMultiGpuEnabled() || !dd || !dd->shadowCtx.isValid() || dd->shadowCtx.isIntegrated() ||
         !dd->capGate.afrCapable || dd->sessionAfrFaulted.load()) {
@@ -1541,7 +1648,51 @@ VKAPI_ATTR VkResult VKAPI_CALL cfr_vkCreateImage(
     const VkAllocationCallbacks* pAllocator, VkImage* pImage) {
     DeviceData* dd = findDeviceData(device);
     if (!dd || !dd->createImage) return VK_ERROR_DEVICE_LOST;
-    VkResult r = dd->createImage(device, pCreateInfo, pAllocator, pImage);
+    // Texture quality: under VRAM pressure drop the top mip levels of big upload-only textures.
+    VkImageCreateInfo trimmedCi{};
+    const VkImageCreateInfo* useCi = pCreateInfo;
+    uint32_t trimK = 0;
+    if (pCreateInfo && dd->trimSafe && gState.textureQuality.load() > 0 && !shouldBypassCurrentProcess()) {
+        cfr::layer::TrimImageDesc d;
+        d.imageType = pCreateInfo->imageType; d.tiling = pCreateInfo->tiling; d.flags = pCreateInfo->flags;
+        d.usage = pCreateInfo->usage; d.samples = pCreateInfo->samples; d.extent = pCreateInfo->extent;
+        d.mipLevels = pCreateInfo->mipLevels; d.arrayLayers = pCreateInfo->arrayLayers;
+        const uint64_t total = dd->primaryDeviceLocalTotalBytes;
+        const uint32_t pressure = total ? static_cast<uint32_t>(std::min<uint64_t>(100, gState.deviceLocalBytes.load() * 100 / total)) : 0;
+        trimK = cfr::layer::decideTrimLevels(d, static_cast<cfr::layer::TextureQuality>(gState.textureQuality.load()),
+                                             pressure, gState.trimThresholdPct.load(), true, gState.testAllowTransferSrc.load());
+        if (trimK) {
+            trimmedCi = *pCreateInfo;
+            trimmedCi.extent = cfr::layer::trimExtent(pCreateInfo->extent, trimK);
+            trimmedCi.mipLevels = pCreateInfo->mipLevels - trimK;
+            useCi = &trimmedCi;
+        }
+    }
+    VkResult r = dd->createImage(device, useCi, pAllocator, pImage);
+    if (r == VK_SUCCESS && trimK && pImage) {
+        cfr::layer::TrimImageDesc full;
+        full.extent = pCreateInfo->extent; full.mipLevels = pCreateInfo->mipLevels; full.arrayLayers = pCreateInfo->arrayLayers;
+        cfr::layer::TrimImageDesc small = full;
+        small.extent = trimmedCi.extent; small.mipLevels = trimmedCi.mipLevels;
+        {
+            std::lock_guard<std::mutex> lk(dd->mutex);
+            dd->trimmed[*pImage] = {trimK, pCreateInfo->mipLevels};
+            dd->trimmedCount.store(dd->trimmed.size());
+        }
+        gState.trimmedImages.fetch_add(1);
+        gState.trimSavedBytes.fetch_add(cfr::layer::estimateImageBytes(full) - cfr::layer::estimateImageBytes(small));
+    } else if (r != VK_SUCCESS && trimK) {
+        // Never let our change make a creation fail that the game's own parameters would have allowed.
+        r = dd->createImage(device, pCreateInfo, pAllocator, pImage);
+    }
+    if (r == VK_SUCCESS && pImage && pCreateInfo && dd->memPriorityEnabled && !shouldBypassCurrentProcess()) {
+        // Rough size estimate (4 bytes/texel, full mip chain) is enough to tell big textures from small ones.
+        uint64_t est = static_cast<uint64_t>(pCreateInfo->extent.width) * pCreateInfo->extent.height *
+                       std::max<uint32_t>(1, pCreateInfo->extent.depth) * std::max<uint32_t>(1, pCreateInfo->arrayLayers) * 4ull;
+        if (pCreateInfo->mipLevels > 1) est += est / 3;
+        std::lock_guard<std::mutex> lk(dd->mutex);
+        dd->imageClass[*pImage] = cfr::layer::classifyImage(pCreateInfo->usage, est);
+    }
     if (r == VK_SUCCESS && pImage && !shouldBypassCurrentProcess()) {
         VkImage sImg = VK_NULL_HANDLE;
         if (isAfrMirroringActive(dd) && pCreateInfo && dd->shadowCtx.fn().createImage) {
@@ -1557,6 +1708,12 @@ VKAPI_ATTR void VKAPI_CALL cfr_vkDestroyImage(
     DeviceData* dd = findDeviceData(device);
     if (!dd || !dd->destroyImage) return;
     if (image != VK_NULL_HANDLE) {
+        if (dd->memPriorityEnabled) { std::lock_guard<std::mutex> lk(dd->mutex); dd->imageClass.erase(image); }
+        if (dd->trimmedCount.load() > 0) {
+            std::lock_guard<std::mutex> lk(dd->mutex);
+            dd->trimmed.erase(image);
+            dd->trimmedCount.store(dd->trimmed.size());
+        }
         VkImage sImg = dd->handleMapper.getShadowImage(image);
         dd->handleMapper.unmapImage(image);
         if (sImg != VK_NULL_HANDLE && dd->shadowCtx.isValid() && dd->shadowCtx.fn().destroyImage) {
@@ -1571,7 +1728,24 @@ VKAPI_ATTR VkResult VKAPI_CALL cfr_vkCreateImageView(
     const VkAllocationCallbacks* pAllocator, VkImageView* pView) {
     DeviceData* dd = findDeviceData(device);
     if (!dd || !dd->createImageView) return VK_ERROR_DEVICE_LOST;
-    VkResult r = dd->createImageView(device, pCreateInfo, pAllocator, pView);
+    VkImageViewCreateInfo viewCi{};
+    const VkImageViewCreateInfo* useViewCi = pCreateInfo;
+    if (pCreateInfo && dd->trimmedCount.load() > 0) {
+        uint32_t k = 0;
+        {
+            std::lock_guard<std::mutex> lk(dd->mutex);
+            auto it = dd->trimmed.find(pCreateInfo->image);
+            if (it != dd->trimmed.end()) k = it->second.levels;
+        }
+        if (k) {
+            viewCi = *pCreateInfo;
+            if (!cfr::layer::remapMipRange(viewCi.subresourceRange.baseMipLevel, viewCi.subresourceRange.levelCount, k)) {
+                cfr::layer::clampToFirstLevel(viewCi.subresourceRange.baseMipLevel, viewCi.subresourceRange.levelCount);
+            }
+            useViewCi = &viewCi;
+        }
+    }
+    VkResult r = dd->createImageView(device, useViewCi, pAllocator, pView);
     if (r == VK_SUCCESS && pView && !shouldBypassCurrentProcess()) {
         VkImageView sView = VK_NULL_HANDLE;
         if (isAfrMirroringActive(dd) && pCreateInfo && dd->shadowCtx.fn().createImageView) {
@@ -2304,6 +2478,16 @@ VKAPI_ATTR void VKAPI_CALL cfr_vkCmdCopyImage(
     VkImage dst, VkImageLayout dstLayout, uint32_t count, const VkImageCopy* pRegions) {
     DeviceData* dd = findDeviceData(cmdBuf);
     if (!dd || !dd->cmdCopyImage) return;
+    if (uint32_t k = trimLevelsOf(dd, dst)) {
+        std::vector<VkImageCopy> v;
+        for (uint32_t i = 0; i < count; ++i) {
+            VkImageCopy r = pRegions[i];
+            if (cfr::layer::remapImageCopyDst(r, k)) v.push_back(r);
+        }
+        if (v.empty()) return;
+        dd->cmdCopyImage(cmdBuf, src, srcLayout, dst, dstLayout, static_cast<uint32_t>(v.size()), v.data());
+        return;
+    }
     dd->cmdCopyImage(cmdBuf, src, srcLayout, dst, dstLayout, count, pRegions);
     if (VkCommandBuffer sCmd = getActiveShadowCmdBuf(dd, cmdBuf); sCmd && dd->shadowCtx.fn().cmdCopyImage) {
         VkImage sSrc = dd->handleMapper.getShadowImage(src);
@@ -2313,6 +2497,141 @@ VKAPI_ATTR void VKAPI_CALL cfr_vkCmdCopyImage(
     }
 }
 
+// Number of top mip levels dropped from this image by the texture-quality feature (0 = not trimmed).
+uint32_t trimLevelsOf(DeviceData* dd, VkImage img) {
+    if (!dd || dd->trimmedCount.load() == 0) return 0;
+    std::lock_guard<std::mutex> lk(dd->mutex);
+    auto it = dd->trimmed.find(img);
+    return it == dd->trimmed.end() ? 0 : it->second.levels;
+}
+
+VKAPI_ATTR void VKAPI_CALL cfr_vkCmdCopyBufferToImage(
+    VkCommandBuffer cmdBuf, VkBuffer src, VkImage dst, VkImageLayout layout, uint32_t count, const VkBufferImageCopy* pRegions) {
+    DeviceData* dd = findDeviceData(cmdBuf);
+    if (!dd || !dd->cmdCopyBufferToImage) return;
+    if (uint32_t k = trimLevelsOf(dd, dst)) {
+        std::vector<VkBufferImageCopy> v;
+        v.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            VkBufferImageCopy r = pRegions[i];
+            if (cfr::layer::remapBufferImageRegion(r, k)) v.push_back(r);
+        }
+        if (v.empty()) return;
+        dd->cmdCopyBufferToImage(cmdBuf, src, dst, layout, static_cast<uint32_t>(v.size()), v.data());
+        return;
+    }
+    dd->cmdCopyBufferToImage(cmdBuf, src, dst, layout, count, pRegions);
+}
+
+VKAPI_ATTR void VKAPI_CALL cfr_vkCmdCopyBufferToImage2(VkCommandBuffer cmdBuf, const VkCopyBufferToImageInfo2* pInfo) {
+    DeviceData* dd = findDeviceData(cmdBuf);
+    if (!dd || !dd->cmdCopyBufferToImage2) return;
+    if (pInfo) {
+        if (uint32_t k = trimLevelsOf(dd, pInfo->dstImage)) {
+            std::vector<VkBufferImageCopy2> v;
+            v.reserve(pInfo->regionCount);
+            for (uint32_t i = 0; i < pInfo->regionCount; ++i) {
+                VkBufferImageCopy2 r = pInfo->pRegions[i];
+                if (r.imageSubresource.mipLevel < k) continue;
+                r.imageSubresource.mipLevel -= k;
+                v.push_back(r);
+            }
+            if (v.empty()) return;
+            VkCopyBufferToImageInfo2 info = *pInfo;
+            info.regionCount = static_cast<uint32_t>(v.size());
+            info.pRegions = v.data();
+            dd->cmdCopyBufferToImage2(cmdBuf, &info);
+            return;
+        }
+    }
+    dd->cmdCopyBufferToImage2(cmdBuf, pInfo);
+}
+
+VKAPI_ATTR void VKAPI_CALL cfr_vkCmdBlitImage(
+    VkCommandBuffer cmdBuf, VkImage src, VkImageLayout srcLayout, VkImage dst, VkImageLayout dstLayout,
+    uint32_t count, const VkImageBlit* pRegions, VkFilter filter) {
+    DeviceData* dd = findDeviceData(cmdBuf);
+    if (!dd || !dd->cmdBlitImage) return;
+    if (uint32_t k = trimLevelsOf(dd, dst)) {
+        std::vector<VkImageBlit> v;
+        for (uint32_t i = 0; i < count; ++i) {
+            VkImageBlit r = pRegions[i];
+            if (cfr::layer::remapImageBlitDst(r, k)) v.push_back(r);
+        }
+        if (v.empty()) return;
+        dd->cmdBlitImage(cmdBuf, src, srcLayout, dst, dstLayout, static_cast<uint32_t>(v.size()), v.data(), filter);
+        return;
+    }
+    dd->cmdBlitImage(cmdBuf, src, srcLayout, dst, dstLayout, count, pRegions, filter);
+}
+
+VKAPI_ATTR void VKAPI_CALL cfr_vkCmdBlitImage2(VkCommandBuffer cmdBuf, const VkBlitImageInfo2* pInfo) {
+    DeviceData* dd = findDeviceData(cmdBuf);
+    if (!dd || !dd->cmdBlitImage2) return;
+    if (pInfo) {
+        if (uint32_t k = trimLevelsOf(dd, pInfo->dstImage)) {
+            std::vector<VkImageBlit2> v;
+            for (uint32_t i = 0; i < pInfo->regionCount; ++i) {
+                VkImageBlit2 r = pInfo->pRegions[i];
+                if (r.dstSubresource.mipLevel < k) continue;
+                r.dstSubresource.mipLevel -= k;
+                v.push_back(r);
+            }
+            if (v.empty()) return;
+            VkBlitImageInfo2 info = *pInfo;
+            info.regionCount = static_cast<uint32_t>(v.size());
+            info.pRegions = v.data();
+            dd->cmdBlitImage2(cmdBuf, &info);
+            return;
+        }
+    }
+    dd->cmdBlitImage2(cmdBuf, pInfo);
+}
+
+VKAPI_ATTR void VKAPI_CALL cfr_vkCmdCopyImage2(VkCommandBuffer cmdBuf, const VkCopyImageInfo2* pInfo) {
+    DeviceData* dd = findDeviceData(cmdBuf);
+    if (!dd || !dd->cmdCopyImage2) return;
+    if (pInfo) {
+        if (uint32_t k = trimLevelsOf(dd, pInfo->dstImage)) {
+            std::vector<VkImageCopy2> v;
+            for (uint32_t i = 0; i < pInfo->regionCount; ++i) {
+                VkImageCopy2 r = pInfo->pRegions[i];
+                if (r.dstSubresource.mipLevel < k) continue;
+                r.dstSubresource.mipLevel -= k;
+                v.push_back(r);
+            }
+            if (v.empty()) return;
+            VkCopyImageInfo2 info = *pInfo;
+            info.regionCount = static_cast<uint32_t>(v.size());
+            info.pRegions = v.data();
+            dd->cmdCopyImage2(cmdBuf, &info);
+            return;
+        }
+    }
+    dd->cmdCopyImage2(cmdBuf, pInfo);
+}
+
+VKAPI_ATTR void VKAPI_CALL cfr_vkCmdPipelineBarrier2(VkCommandBuffer cmdBuf, const VkDependencyInfo* pInfo) {
+    DeviceData* dd = findDeviceData(cmdBuf);
+    if (!dd || !dd->cmdPipelineBarrier2) return;
+    if (pInfo && dd->trimmedCount.load() > 0 && pInfo->imageMemoryBarrierCount) {
+        std::vector<VkImageMemoryBarrier2> v;
+        for (uint32_t i = 0; i < pInfo->imageMemoryBarrierCount; ++i) {
+            VkImageMemoryBarrier2 b = pInfo->pImageMemoryBarriers[i];
+            if (uint32_t k = trimLevelsOf(dd, b.image)) {
+                if (!cfr::layer::remapMipRange(b.subresourceRange.baseMipLevel, b.subresourceRange.levelCount, k)) continue;
+            }
+            v.push_back(b);
+        }
+        VkDependencyInfo info = *pInfo;
+        info.imageMemoryBarrierCount = static_cast<uint32_t>(v.size());
+        info.pImageMemoryBarriers = v.empty() ? nullptr : v.data();
+        dd->cmdPipelineBarrier2(cmdBuf, &info);
+        return;
+    }
+    dd->cmdPipelineBarrier2(cmdBuf, pInfo);
+}
+
 VKAPI_ATTR void VKAPI_CALL cfr_vkCmdPipelineBarrier(
     VkCommandBuffer cmdBuf, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage, VkDependencyFlags depFlags,
     uint32_t memCount, const VkMemoryBarrier* pMem,
@@ -2320,6 +2639,18 @@ VKAPI_ATTR void VKAPI_CALL cfr_vkCmdPipelineBarrier(
     uint32_t imgCount, const VkImageMemoryBarrier* pImg) {
     DeviceData* dd = findDeviceData(cmdBuf);
     if (!dd || !dd->cmdPipelineBarrier) return;
+    std::vector<VkImageMemoryBarrier> trimBarriers;
+    if (dd->trimmedCount.load() > 0 && imgCount && pImg) {
+        for (uint32_t i = 0; i < imgCount; ++i) {
+            VkImageMemoryBarrier b = pImg[i];
+            if (uint32_t k = trimLevelsOf(dd, b.image)) {
+                if (!cfr::layer::remapMipRange(b.subresourceRange.baseMipLevel, b.subresourceRange.levelCount, k)) continue;
+            }
+            trimBarriers.push_back(b);
+        }
+        pImg = trimBarriers.empty() ? nullptr : trimBarriers.data();
+        imgCount = static_cast<uint32_t>(trimBarriers.size());
+    }
     dd->cmdPipelineBarrier(cmdBuf, srcStage, dstStage, depFlags, memCount, pMem, bufCount, pBuf, imgCount, pImg);
     if (VkCommandBuffer sCmd = getActiveShadowCmdBuf(dd, cmdBuf); sCmd && dd->shadowCtx.fn().cmdPipelineBarrier) {
         std::vector<VkBufferMemoryBarrier> sBufs;
@@ -2503,6 +2834,16 @@ PFN_vkVoidFunction lookupHookedDeviceProc(const char* pName) {
     if (std::strcmp(pName, "vkCmdCopyBuffer") == 0) return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdCopyBuffer);
     if (std::strcmp(pName, "vkCmdCopyImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdCopyImage);
     if (std::strcmp(pName, "vkCmdPipelineBarrier") == 0) return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdPipelineBarrier);
+    if (std::strcmp(pName, "vkCmdCopyBufferToImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdCopyBufferToImage);
+    if (std::strcmp(pName, "vkCmdBlitImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdBlitImage);
+    if (std::strcmp(pName, "vkCmdCopyBufferToImage2") == 0 || std::strcmp(pName, "vkCmdCopyBufferToImage2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdCopyBufferToImage2);
+    if (std::strcmp(pName, "vkCmdBlitImage2") == 0 || std::strcmp(pName, "vkCmdBlitImage2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdBlitImage2);
+    if (std::strcmp(pName, "vkCmdCopyImage2") == 0 || std::strcmp(pName, "vkCmdCopyImage2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdCopyImage2);
+    if (std::strcmp(pName, "vkCmdPipelineBarrier2") == 0 || std::strcmp(pName, "vkCmdPipelineBarrier2KHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(cfr_vkCmdPipelineBarrier2);
     return nullptr;
 }
 
@@ -2581,3 +2922,27 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD fdwReason, LPVOID) {
 }
 
 } // extern "C"
+
+// Debug/test export: lets integration tests read live layer counters from the same process.
+// out[0..2] priority counts (high/normal/low), out[3..5] priority bytes, out[6] priorities set by the game,
+// out[7] priorities injected by the layer, out[8] extension active (1/0), out[9] trimmed images, out[10] estimated bytes saved by trimming, out[11] device-local bytes allocated.
+extern "C" __declspec(dllexport) uint32_t cfr_layer_debug_counters(uint64_t* out, uint32_t n) {
+    uint64_t v[16]{};
+    for (int i = 0; i < 3; ++i) { v[i] = gState.memPriority.count[i].load(); v[3 + i] = gState.memPriority.bytes[i].load(); }
+    v[6] = gState.memPriority.gameProvided.load();
+    v[7] = gState.memPriority.injected.load();
+    v[8] = gState.memPriority.extensionActive.load() ? 1 : 0;
+    v[9] = gState.trimmedImages.load();
+    v[10] = gState.trimSavedBytes.load();
+    v[11] = gState.deviceLocalBytes.load();
+    uint32_t c = n < 16 ? n : 16;
+    for (uint32_t i = 0; i < c; ++i) out[i] = v[i];
+    return c;
+}
+
+// Test-only: configure texture quality without the Core IPC. allowTransferSrc lets a lab test read mips back.
+extern "C" __declspec(dllexport) void cfr_layer_debug_set_texture(int quality, uint32_t thresholdPct, int allowTransferSrc) {
+    gState.textureQuality.store(quality);
+    gState.trimThresholdPct.store(thresholdPct);
+    gState.testAllowTransferSrc.store(allowTransferSrc != 0);
+}

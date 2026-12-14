@@ -153,6 +153,10 @@
                                 <controls:StatTile Grid.Column="6" Label="Transfers" Accent="#35CFFF" Value="{Binding VramSummary.TotalMigrations, Mode=OneWay, FallbackValue=0}" ValueSize="24" />
                                 <controls:StatTile Grid.Column="8" Label="Evictions" Accent="#F0B24A" Value="{Binding VramSummary.TotalEvictions, Mode=OneWay, FallbackValue=0}" ValueSize="24" />
                             </Grid>
+                            <TextBlock Margin="0,12,0,0" TextWrapping="Wrap" FontSize="12" Foreground="#8E9CB0"
+                                       Text="{Binding MemPriorityText, Mode=OneWay}" />
+                            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" FontSize="12" Foreground="#8E9CB0"
+                                       Text="{Binding TextureTrimText, Mode=OneWay}" />
                         </StackPanel>
                     </Border>
 

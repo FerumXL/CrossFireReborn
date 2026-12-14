@@ -365,6 +365,22 @@ json serializeDiagnosticsReport(const DiagnosticsReport& d) {
     };
 }
 
+json serializeDualGpuMeasure(const DualGpuMeasureResult& r) {
+    return {
+        {"started", r.started}, {"running", r.running}, {"finished", r.finished}, {"ok", r.ok},
+        {"progress", r.progress}, {"error", r.error},
+        {"gpu0Name", r.gpu0Name}, {"gpu1Name", r.gpu1Name}, {"hasGpu1", r.hasGpu1},
+        {"gpu0HostToDeviceGBs", r.gpu0HostToDeviceGBs}, {"gpu0DeviceToHostGBs", r.gpu0DeviceToHostGBs},
+        {"gpu1HostToDeviceGBs", r.gpu1HostToDeviceGBs}, {"gpu1DeviceToHostGBs", r.gpu1DeviceToHostGBs},
+        {"frameBytesMB", r.frameBytesMB}, {"frameTransferMs", r.frameTransferMs},
+        {"gpu0FrameMs", r.gpu0FrameMs}, {"gpu1FrameMs", r.gpu1FrameMs},
+        {"singleFps", r.singleFps}, {"afrFps", r.afrFps},
+        {"scalingPct", r.scalingPct}, {"theoreticalMaxPct", r.theoreticalMaxPct},
+        {"efficiencyPct", r.efficiencyPct}, {"goalPct", r.goalPct}, {"goalReached", r.goalReached},
+        {"verdict", r.verdict}, {"reportJsonPath", r.reportJsonPath}, {"reportMarkdownPath", r.reportMarkdownPath}
+    };
+}
+
 json serializeSchedulerDecision(const SchedulerDecision& s) {
     return {
         {"requestedStrategy", toString(s.requestedStrategy)},
@@ -380,6 +396,14 @@ json serializeSchedulerDecision(const SchedulerDecision& s) {
         {"gpu1EffectiveEmaMs", s.gpu1EffectiveEmaMs},
         {"pacedPresentIntervalMs", s.pacedPresentIntervalMs},
         {"switchCount", s.switchCount},
+        {"trialPhase", s.trialPhase},
+        {"trialSummary", s.trialSummary},
+        {"trialBaselineFps", s.trialBaselineFps},
+        {"trialCandidateFps", s.trialCandidateFps},
+        {"trialGainPct", s.trialGainPct},
+        {"trialLastAtMs", s.trialLastAtMs},
+        {"trialCount", s.trialCount},
+        {"trialRollbacks", s.trialRollbacks},
         {"reason", s.reason}
     };
 }
@@ -411,6 +435,24 @@ json serializeGameFpsMetrics(const GameFpsMetrics& g) {
         {"layerVramGpu0Bytes", g.layerVramGpu0Bytes},
         {"layerVramGpu1Bytes", g.layerVramGpu1Bytes},
         {"layerOffloadedCount", g.layerOffloadedCount},
+        {"layerTextureTrim", {
+            {"quality", g.layerTextureTrim.quality},
+            {"thresholdPct", g.layerTextureTrim.thresholdPct},
+            {"images", g.layerTextureTrim.images},
+            {"savedBytes", g.layerTextureTrim.savedBytes},
+            {"deviceLocalBytes", g.layerTextureTrim.deviceLocalBytes}
+        }},
+        {"layerMemPriority", {
+            {"active", g.layerMemPriority.active},
+            {"highCount", g.layerMemPriority.highCount},
+            {"normalCount", g.layerMemPriority.normalCount},
+            {"lowCount", g.layerMemPriority.lowCount},
+            {"highBytes", g.layerMemPriority.highBytes},
+            {"normalBytes", g.layerMemPriority.normalBytes},
+            {"lowBytes", g.layerMemPriority.lowBytes},
+            {"gameProvided", g.layerMemPriority.gameProvided},
+            {"injected", g.layerMemPriority.injected}
+        }},
         {"activeProvider", g.activeProvider},
         {"statusMessage", g.statusMessage},
         {"instantFps", g.instantFps},
@@ -971,6 +1013,18 @@ std::string NamedPipeServer::handleRequestJson(const std::string& requestJson) {
             }.dump();
         }
 
+        if (cmd == "dual_measure_start") {
+            if (!transferEngine_ || !transferEngine_->isInitialized()) {
+                return json{{"ok", false}, {"error", "TransferEngine not initialized"}}.dump();
+            }
+            const bool started = dualMeasure_.startAsync(transferEngine_->vulkanContext(), req.value("frames", 90u));
+            return json{{"ok", started}, {"result", serializeDualGpuMeasure(dualMeasure_.getResult())}}.dump();
+        }
+
+        if (cmd == "dual_measure_status") {
+            return json{{"ok", true}, {"result", serializeDualGpuMeasure(dualMeasure_.getResult())}}.dump();
+        }
+
         if (cmd == "render_start_strategy_benchmark") {
             if (!testRenderer_) {
                 return json{{"ok", false}, {"error", "TestRenderer not attached"}}.dump();
@@ -1074,6 +1128,34 @@ std::string NamedPipeServer::handleRequestJson(const std::string& requestJson) {
                 activeGpus,
                 strat);
 
+            if (scheduler_) {
+                scheduler_->observeGameFps(GetTickCount64(), req.value("avgFps", 0.0), req.value("low1PercentFps", 0.0));
+            }
+            if (req.contains("memPriority") && req["memPriority"].is_object()) {
+                const auto& mp = req["memPriority"];
+                LayerMemPriorityStats st;
+                st.active = mp.value("active", false);
+                st.highCount = mp.value("highCount", 0ULL);
+                st.normalCount = mp.value("normalCount", 0ULL);
+                st.lowCount = mp.value("lowCount", 0ULL);
+                st.highBytes = mp.value("highBytes", 0ULL);
+                st.normalBytes = mp.value("normalBytes", 0ULL);
+                st.lowBytes = mp.value("lowBytes", 0ULL);
+                st.gameProvided = mp.value("gameProvided", 0ULL);
+                st.injected = mp.value("injected", 0ULL);
+                gameFpsMonitor_->setLayerMemPriority(st);
+            }
+            if (req.contains("textureTrim") && req["textureTrim"].is_object()) {
+                const auto& tt = req["textureTrim"];
+                LayerTextureTrimStats ts;
+                ts.quality = tt.value("quality", 0);
+                ts.thresholdPct = tt.value("thresholdPct", 85u);
+                ts.images = tt.value("images", 0ULL);
+                ts.savedBytes = tt.value("savedBytes", 0ULL);
+                ts.deviceLocalBytes = tt.value("deviceLocalBytes", 0ULL);
+                gameFpsMonitor_->setLayerTextureTrimStats(ts);
+            }
+
             // Propagate live game GPU 0 & GPU 1 VRAM pools into ResourceCatalog so VRAM Manager shows real game memory!
             auto syncLiveGamePool = [&](const std::string& resName, uint64_t bytes, GpuId targetGpu, ResidencyState targetState) {
                 if (bytes == 0) return;
@@ -1115,7 +1197,22 @@ std::string NamedPipeServer::handleRequestJson(const std::string& requestJson) {
                 {"ok", true},
                 {"fsrEnabled", gameFpsMonitor_->getLayerFsrEnabled()},
                 {"rcasSharpness", gameFpsMonitor_->getLayerRcasSharpness()},
+                {"textureQuality", gameFpsMonitor_->getLayerTextureQuality()},
+                {"trimThresholdPct", gameFpsMonitor_->getLayerTrimThresholdPct()},
                 {"strategy", activeStrategy}
+            }.dump();
+        }
+
+        if (cmd == "layer_set_texture_quality") {
+            if (!gameFpsMonitor_) {
+                return json{{"ok", false}, {"error", "GameFpsMonitor not attached"}}.dump();
+            }
+            gameFpsMonitor_->setLayerTextureQuality(req.value("quality", 0),
+                                                    req.value("thresholdPct", gameFpsMonitor_->getLayerTrimThresholdPct()));
+            return json{
+                {"ok", true},
+                {"textureQuality", gameFpsMonitor_->getLayerTextureQuality()},
+                {"trimThresholdPct", gameFpsMonitor_->getLayerTrimThresholdPct()}
             }.dump();
         }
 
@@ -1148,6 +1245,11 @@ std::string NamedPipeServer::handleRequestJson(const std::string& requestJson) {
             }
             if (req.contains("logLevel") && req["logLevel"].is_string()) {
                 Logger::instance().setLevel(req["logLevel"].get<std::string>());
+            }
+            if (gameFpsMonitor_ && req.contains("textureQuality") && req["textureQuality"].is_number_integer()) {
+                gameFpsMonitor_->setLayerTextureQuality(
+                    req["textureQuality"].get<int>(),
+                    req.value("trimThresholdPct", gameFpsMonitor_->getLayerTrimThresholdPct()));
             }
             if (req.contains("coldCacheMaxMb") && req["coldCacheMaxMb"].is_number_unsigned()) {
                 uint64_t mb = req["coldCacheMaxMb"].get<uint64_t>();

@@ -68,9 +68,12 @@ add_library(cfr_core STATIC
     src/render/Fsr1Upscaler.cpp
     src/render/PreviewWindow.cpp
     src/render/TestRenderer.cpp
+    src/render/AfrPipeline.cpp
     src/scheduler/FramePacer.cpp
     src/scheduler/AdaptiveMultiGpuScheduler.cpp
+    src/scheduler/ModeTrial.cpp
     src/diagnostics/DiagnosticsRunner.cpp
+    src/diagnostics/DualGpuMeasure.cpp
     src/ipc/NamedPipeServer.cpp
 )
 
@@ -160,7 +163,20 @@ add_executable(CrossFireVulkanLayerTests
 )
 target_link_libraries(CrossFireVulkanLayerTests PRIVATE cfr_core)
 
+add_executable(CrossFireAfrTests
+    tests/afr_pipeline_test.cpp
+)
+target_link_libraries(CrossFireAfrTests PRIVATE cfr_core)
+
+add_executable(CrossFireLayerSceneTests
+    tests/layer_scene_test.cpp
+)
+target_link_libraries(CrossFireLayerSceneTests PRIVATE Vulkan::Headers)
+add_dependencies(CrossFireLayerSceneTests CrossFireVulkanLayer)
+
 if(MINGW)
+    target_link_options(CrossFireAfrTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireLayerSceneTests PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireVulkanLayer PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
     target_link_options(CrossFireCore PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireCoreTests PRIVATE -static -static-libgcc -static-libstdc++)

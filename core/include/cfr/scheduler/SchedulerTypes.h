@@ -122,6 +122,15 @@ struct SchedulerDecision {
     double gpu1EffectiveEmaMs = 0.0;
     double pacedPresentIntervalMs = 0.0;
     uint64_t switchCount = 0;
+    // Measured trial (see ModeTrial.h): real FPS decides, not thresholds.
+    std::string trialPhase = "Disabled";
+    std::string trialSummary = "Проба режимов выключена (многокарточный режим экспериментальный)";
+    double trialBaselineFps = 0.0;
+    double trialCandidateFps = 0.0;
+    double trialGainPct = 0.0;
+    uint64_t trialLastAtMs = 0;
+    uint64_t trialCount = 0;
+    uint64_t trialRollbacks = 0;
     std::string reason = "Инициализация адаптивного планировщика";
 };
 

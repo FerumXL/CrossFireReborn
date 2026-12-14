@@ -359,6 +359,30 @@ public sealed class CoreIpcClient : IDisposable
         return ParseRenderBenchmark(resp);
     }
 
+    public async Task<DualGpuMeasureDto?> StartDualMeasureAsync()
+    {
+        var resp = await SendRawAsync("{\"cmd\":\"dual_measure_start\",\"frames\":90}", timeoutMs: 3000);
+        return ParseDualMeasure(resp);
+    }
+
+    public async Task<DualGpuMeasureDto?> GetDualMeasureAsync()
+    {
+        var resp = await SendRawAsync("{\"cmd\":\"dual_measure_status\"}", timeoutMs: 2500);
+        return ParseDualMeasure(resp);
+    }
+
+    private DualGpuMeasureDto? ParseDualMeasure(string? resp)
+    {
+        if (resp is null) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(resp);
+            if (!doc.RootElement.TryGetProperty("result", out var el)) return null;
+            return JsonSerializer.Deserialize<DualGpuMeasureDto>(el.GetRawText(), _jsonOpts);
+        }
+        catch { return null; }
+    }
+
     public async Task<RenderBenchmarkReportDto?> GetRenderBenchmarkAsync()
     {
         var resp = await SendRawAsync("{\"cmd\":\"render_get_benchmark\"}", timeoutMs: 2500);
@@ -572,7 +596,9 @@ public sealed class CoreIpcClient : IDisposable
             cmd = "set_config",
             pollingIntervalMs = (uint)settings.PollingIntervalMs,
             logLevel = settings.LogLevel,
-            coldCacheMaxMb = (uint)settings.ColdCacheMaxMb
+            coldCacheMaxMb = (uint)settings.ColdCacheMaxMb,
+            textureQuality = settings.TextureQuality,
+            trimThresholdPct = (uint)settings.TextureTrimThresholdPercent
         });
         var resp = await SendRawAsync(req);
         if (resp is null) return false;

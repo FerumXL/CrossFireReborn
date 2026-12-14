@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "cfr/assist/DualAssistEngine.h"
+#include "cfr/diagnostics/DualGpuMeasure.h"
 #include "cfr/diagnostics/DiagnosticsRunner.h"
 #include "cfr/hardware/HardwareManager.h"
 #include "cfr/monitor/GameFpsMonitor.h"
@@ -56,6 +57,7 @@ private:
     StreamingEngine* streamingEngine_ = nullptr;
     DualAssistEngine* dualAssistEngine_ = nullptr;
     TestRenderer* testRenderer_ = nullptr;
+    DualGpuMeasure dualMeasure_;
     DiagnosticsRunner* diagnosticsRunner_ = nullptr;
     AdaptiveMultiGpuScheduler* scheduler_ = nullptr;
     GameFpsMonitor* gameFpsMonitor_ = nullptr;

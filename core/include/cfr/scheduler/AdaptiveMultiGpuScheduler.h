@@ -9,6 +9,7 @@
 #include "cfr/monitor/GpuTelemetry.h"
 #include "cfr/render/RenderTypes.h"
 #include "cfr/scheduler/FramePacer.h"
+#include "cfr/scheduler/ModeTrial.h"
 #include "cfr/scheduler/SchedulerTypes.h"
 #include "cfr/transfer/TransferEngine.h"
 #include "cfr/vram/BasicVramManager.h"
@@ -83,6 +84,14 @@ public:
 
     SchedulerDecision getLastDecision() const;
 
+    // Real-game feedback (from the Vulkan layer heartbeat). In Auto mode with experimental multi-GPU enabled and a
+    // second GPU present, the scheduler stops guessing from pressure thresholds and runs a measured trial instead:
+    // Single GPU vs the candidate mode, keeping whichever gives real FPS (see ModeTrial.h).
+    void observeGameFps(uint64_t nowMs, double avgFps, double low1Fps);
+    void requestTrial();
+    TrialStatus getTrialStatus() const;
+    void setTrialConfig(const TrialConfig& cfg);
+
 private:
     SchedulerStrategy chooseAutoCandidateLocked(
         const PressureVector& p,
@@ -112,6 +121,9 @@ private:
     uint32_t discreteGpuCount_ = 0;
     uint32_t extraDiscreteAssistCount_ = 0;
     SchedulerDecision lastDecision_{};
+    ModeTrialController trial_;
+    bool lastSecondaryAvailable_ = false;
+    bool haveFpsFeedback_ = false; // the trial only takes over once real game FPS has been observed
 };
 
 } // namespace cfr

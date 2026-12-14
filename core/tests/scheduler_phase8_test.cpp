@@ -309,6 +309,151 @@ void testHonestDefaultPublishesSingleGpu() {
     std::cout << "  PASS\n";
 }
 
+
+// ---- Measured mode trial (real FPS decides, not thresholds) ----
+struct FpsModel {
+    double baseAvg = 100, baseLow = 80;      // Single GPU numbers
+    double afrAvg = 100, afrLow = 80;        // candidate numbers
+    double sceneFactor = 1.0;                // scales both (load change)
+    double lowNoise = 0.0;
+};
+
+// Runs the controller for durationMs of simulated time, feeding it the FPS of whatever mode it currently requests.
+uint64_t simulate(cfr::ModeTrialController& c, const FpsModel& m, uint64_t t0, uint64_t durationMs, uint64_t stepMs = 250) {
+    uint64_t t = t0;
+    for (; t < t0 + durationMs; t += stepMs) {
+        const bool cand = c.requestedMode() != cfr::SchedulerStrategy::SingleGpu;
+        const double avg = (cand ? m.afrAvg : m.baseAvg) * m.sceneFactor;
+        const double low = (cand ? m.afrLow : m.baseLow) * m.sceneFactor;
+        c.onFpsSample(t, avg, low);
+    }
+    return t;
+}
+
+void testMeasuredModeTrial() {
+    std::cout << "[Test 8] Measured mode trial: pick by real FPS, 10% gain rule, 1% Low guard, rollback, re-trial...\n";
+    using cfr::SchedulerStrategy;
+    using cfr::TrialPhase;
+
+    // 0) Disabled: never leaves Single GPU.
+    {
+        cfr::ModeTrialController c;
+        simulate(c, FpsModel{}, 0, 60000);
+        CFR_CHECK(c.status().phase == TrialPhase::Disabled && c.requestedMode() == SchedulerStrategy::SingleGpu);
+        CFR_CHECK(c.status().trialCount == 0);
+    }
+
+    // 1) Candidate really faster (+60%): adopted.
+    {
+        cfr::ModeTrialController c;
+        c.setEnabled(true);
+        FpsModel m; m.afrAvg = 160; m.afrLow = 120;
+        simulate(c, m, 1000, 30000);
+        auto st = c.status();
+        CFR_CHECK(st.phase == TrialPhase::Decided && st.chosenMode == SchedulerStrategy::AdaptiveAfr);
+        CFR_CHECK(st.gainPct > 55.0 && st.gainPct < 65.0 && st.trialCount == 1);
+        CFR_CHECK(st.baselineAvgFps > 99.0 && st.candidateAvgFps > 159.0);
+        CFR_CHECK(st.lastTrialAtMs > 0 && !st.summary.empty());
+        std::cout << "  +60%: " << st.summary << "\n";
+    }
+
+    // 2) Only +5%: below the 10% rule -> stays on Single GPU (honest: no gain, no AFR).
+    {
+        cfr::ModeTrialController c;
+        c.setEnabled(true);
+        FpsModel m; m.afrAvg = 105; m.afrLow = 84;
+        simulate(c, m, 1000, 30000);
+        CFR_CHECK(c.status().chosenMode == SchedulerStrategy::SingleGpu && c.requestedMode() == SchedulerStrategy::SingleGpu);
+        CFR_CHECK(c.status().gainPct > 4.0 && c.status().gainPct < 6.0);
+    }
+
+    // 3) Faster on average but 1% Low collapses (microstutter): rejected.
+    {
+        cfr::ModeTrialController c;
+        c.setEnabled(true);
+        FpsModel m; m.afrAvg = 140; m.afrLow = 50;
+        simulate(c, m, 1000, 30000);
+        CFR_CHECK(c.status().chosenMode == SchedulerStrategy::SingleGpu);
+        CFR_CHECK(c.status().summary.find("1% Low") != std::string::npos);
+    }
+
+    // 4) Candidate slower than Single (this PC: iGPU as second card): never adopted.
+    {
+        cfr::ModeTrialController c;
+        c.setEnabled(true);
+        FpsModel m; m.afrAvg = 60; m.afrLow = 40;
+        simulate(c, m, 1000, 30000);
+        CFR_CHECK(c.status().chosenMode == SchedulerStrategy::SingleGpu && c.status().gainPct < 0.0);
+    }
+
+    // 5) Adopted candidate later collapses: rolled back to Single GPU.
+    {
+        cfr::ModeTrialController c;
+        c.setEnabled(true);
+        FpsModel m; m.afrAvg = 160; m.afrLow = 120;
+        uint64_t t = simulate(c, m, 1000, 30000);
+        CFR_CHECK(c.status().chosenMode == SchedulerStrategy::AdaptiveAfr);
+        m.afrAvg = 70; m.afrLow = 40;                    // the candidate degrades (e.g. thermal / bus problem)
+        simulate(c, m, t, 12000);
+        CFR_CHECK(c.status().chosenMode == SchedulerStrategy::SingleGpu && c.status().rollbackCount >= 1);
+        std::cout << "  rollback: " << c.status().summary << "\n";
+    }
+
+    // 6) Scene change (load drops by 45%) triggers a new trial, but not before the hold time (hysteresis).
+    {
+        cfr::ModeTrialController c;
+        c.setEnabled(true);
+        FpsModel m; m.afrAvg = 160; m.afrLow = 120;
+        uint64_t t = simulate(c, m, 1000, 20000);
+        const uint64_t trials = c.status().trialCount;
+        CFR_CHECK(trials == 1);
+        m.sceneFactor = 0.55;
+        t = simulate(c, m, t, 4000);                       // inside the 30 s hold: no new trial yet
+        CFR_CHECK(c.status().trialCount == trials);
+        t = simulate(c, m, t, 40000);
+        CFR_CHECK(c.status().trialCount >= 2);
+    }
+
+    // 7) No frames (game closed) restarts the window instead of deciding on garbage.
+    {
+        cfr::ModeTrialController c;
+        c.setEnabled(true);
+        FpsModel m; m.afrAvg = 160; m.afrLow = 120;
+        uint64_t t = simulate(c, m, 1000, 4000);
+        for (int i = 0; i < 8; ++i) { c.onFpsSample(t, 0.0, 0.0); t += 250; }
+        CFR_CHECK(c.status().phase == TrialPhase::Idle && c.requestedMode() == SchedulerStrategy::SingleGpu);
+        CFR_CHECK(c.status().trialCount == 0);
+    }
+
+    // 8) Scheduler integration: not experimental -> never trials; experimental + second GPU -> trial drives the decision.
+    {
+        cfr::AdaptiveMultiGpuScheduler sched;                 // honest default
+        cfr::PressureVector pv{0.9, 0.2, 0.1};
+        for (int i = 0; i < 40; ++i) { sched.observeGameFps(1000 + i * 250, 100, 80); sched.evaluateWithPressures(pv, true, false); }
+        CFR_CHECK(sched.getLastDecision().activeStrategy == cfr::SchedulerStrategy::SingleGpu);
+        CFR_CHECK(sched.getTrialStatus().trialCount == 0);
+
+        cfr::AdaptiveMultiGpuScheduler lab;
+        lab.setExperimentalMultiGpu(true);
+        lab.evaluateWithPressures(pv, true, false);           // learns that a second GPU exists
+        uint64_t t = 1000;
+        bool sawCandidate = false;
+        for (int i = 0; i < 160; ++i, t += 250) {
+            auto dec = lab.getLastDecision();
+            const bool cand = dec.activeStrategy != cfr::SchedulerStrategy::SingleGpu;
+            sawCandidate = sawCandidate || cand;
+            lab.observeGameFps(t, cand ? 170.0 : 100.0, cand ? 130.0 : 80.0);
+            lab.evaluateWithPressures(pv, true, false);
+        }
+        auto dec = lab.getLastDecision();
+        CFR_CHECK(sawCandidate);                              // the candidate was actually tried
+        CFR_CHECK(dec.activeStrategy == cfr::SchedulerStrategy::AdaptiveAfr);
+        CFR_CHECK(dec.trialGainPct > 60.0 && dec.trialCount == 1 && dec.trialBaselineFps > 99.0);
+        std::cout << "  scheduler: " << dec.trialSummary << "\n";
+    }
+    std::cout << "  PASS\n";
+}
+
 } // namespace
 
 int main() {
@@ -322,6 +467,7 @@ int main() {
     testStrategyBenchmarkAndIpc();
     testIntegratedGpuGuardAndMultiGpu4Scaling();
     testUniversalGameClassificationAndMultiProviderEtw();
+    testMeasuredModeTrial();
 
     std::cout << "=== ALL ADAPTIVE SCHEDULER TESTS PASSED ===\n";
     return 0;

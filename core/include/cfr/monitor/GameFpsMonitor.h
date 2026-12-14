@@ -17,6 +17,22 @@ enum class EtwFpsProvider {
     DwmFallback = 3
 };
 
+struct LayerMemPriorityStats {
+    bool active = false;       // game enabled VK_EXT_memory_priority and its feature bit
+    uint64_t highCount = 0, normalCount = 0, lowCount = 0;
+    uint64_t highBytes = 0, normalBytes = 0, lowBytes = 0;
+    uint64_t gameProvided = 0; // allocations that already had a priority chosen by the game
+    uint64_t injected = 0;     // allocations where the layer added a priority
+};
+
+struct LayerTextureTrimStats {
+    int quality = 0;              // 0 Off, 1 Soft (drop 1 mip), 2 Strong (drop 2 mips)
+    uint32_t thresholdPct = 85;   // VRAM fill level at which trimming starts
+    uint64_t images = 0;          // textures trimmed so far
+    uint64_t savedBytes = 0;      // estimated VRAM saved
+    uint64_t deviceLocalBytes = 0;
+};
+
 struct GameFpsMetrics {
     bool active = false;
     uint32_t pid = 0;
@@ -36,6 +52,8 @@ struct GameFpsMetrics {
     uint64_t layerVramGpu0Bytes = 0;
     uint64_t layerVramGpu1Bytes = 0;
     uint32_t layerOffloadedCount = 0;
+    LayerMemPriorityStats layerMemPriority;
+    LayerTextureTrimStats layerTextureTrim;
     std::string activeProvider = "None"; // VulkanLayer, DXGI, D3D9, DWM, None
     std::string statusMessage = "Игра не запущена";
 
@@ -84,6 +102,11 @@ public:
         uint32_t activeGpuCount = 1,
         const std::string& layerStrategy = "Single GPU");
 
+    void setLayerMemPriority(const LayerMemPriorityStats& stats);
+    void setLayerTextureTrimStats(const LayerTextureTrimStats& stats);
+    void setLayerTextureQuality(int quality, uint32_t thresholdPct);
+    int getLayerTextureQuality() const { return layerTextureQuality_.load(); }
+    uint32_t getLayerTrimThresholdPct() const { return layerTrimThresholdPct_.load(); }
     void setLayerFsrConfig(bool enabled, float rcasSharpness);
     bool getLayerFsrEnabled() const { return layerFsrConfigEnabled_.load(); }
     float getLayerRcasSharpness() const { return layerRcasSharpness_.load(); }
@@ -124,6 +147,8 @@ private:
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> layerFsrConfigEnabled_{false};
     std::atomic<float> layerRcasSharpness_{0.75f};
+    std::atomic<int> layerTextureQuality_{0};
+    std::atomic<uint32_t> layerTrimThresholdPct_{85};
     uint64_t layerLastHeartbeatTickMs_ = 0;
     uint64_t sessionHandle_ = 0;
     uint64_t traceHandle_ = 0;

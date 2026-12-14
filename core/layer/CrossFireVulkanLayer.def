@@ -3,3 +3,5 @@ EXPORTS
     vkNegotiateLoaderLayerInterfaceVersion
     vkGetInstanceProcAddr
     vkGetDeviceProcAddr
+    cfr_layer_debug_counters
+    cfr_layer_debug_set_texture

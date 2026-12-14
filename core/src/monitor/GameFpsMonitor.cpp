@@ -421,6 +421,21 @@ void GameFpsMonitor::recordPresentTimestampTicks(int64_t qpcTicks, int64_t qpcFr
     metrics_.low01PercentFps = slow01 > 0.001 ? (1000.0 / slow01) : 0.0;
 }
 
+void GameFpsMonitor::setLayerMemPriority(const LayerMemPriorityStats& stats) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    metrics_.layerMemPriority = stats;
+}
+
+void GameFpsMonitor::setLayerTextureTrimStats(const LayerTextureTrimStats& stats) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    metrics_.layerTextureTrim = stats;
+}
+
+void GameFpsMonitor::setLayerTextureQuality(int quality, uint32_t thresholdPct) {
+    layerTextureQuality_.store(std::clamp(quality, 0, 2));
+    layerTrimThresholdPct_.store(std::clamp<uint32_t>(thresholdPct, 1u, 100u));
+}
+
 void GameFpsMonitor::setLayerFsrConfig(bool enabled, float rcasSharpness) {
     layerFsrConfigEnabled_.store(enabled);
     layerRcasSharpness_.store(std::clamp(rcasSharpness, 0.0f, 1.0f));

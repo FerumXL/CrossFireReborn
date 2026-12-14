@@ -65,8 +65,10 @@ core/build/CrossFireCoreTests.exe
 core/build/CrossFireVulkanLayerTests.exe
 core/build/CrossFireSchedulerTests.exe
 core/build/CrossFireRenderTests.exe
+core/build/CrossFireLayerSceneTests.exe   # настоящий Vulkan + слой на вашей видеокарте
+core/build/CrossFireAfrTests.exe          # конвейер AFR и «Замер для двух карт» на тестовой сцене
 ```
-(тесты собираются целями `CrossFireVulkanLayerTests`, `CrossFireSchedulerTests`, `CrossFireRenderTests`)
+(тесты собираются целями `CrossFireVulkanLayerTests`, `CrossFireSchedulerTests`, `CrossFireRenderTests`, `CrossFireLayerSceneTests`, `CrossFireAfrTests`)
 
 **Интерфейс**
 ```powershell
@@ -77,6 +79,11 @@ dotnet publish ui/CrossFireOverlay/CrossFireOverlay.csproj -c Release -r win-x64
 **Шейдеры FSR** (нужны только при правке `core/shaders/*.comp`): компилируются glslang из `tools/glslang`, затем SPIR-V переносится в `core/src/render/FsrShaders.inc`.
 
 ---
+
+## Риски и честные оговорки по функциям слоя
+- **Качество текстур** (выключено по умолчанию) меняет размеры создаваемых текстур. Не включайте его в играх с античитом (EAC, BattlEye и подобные) и в онлайн-играх, где важна целостность клиента: слой Vulkan подгружается в процесс игры, и сторонний слой может быть воспринят как вмешательство. Для одиночных игр риск ниже, но игры, читающие размер текстур сами, могут показать артефакты.
+- **Приоритеты памяти** работают только если игра сама включила `VK_EXT_memory_priority`.
+- **Многокарточные пути слоя** (теневой AFR, расширение бюджета, spillover) по умолчанию выключены и включаются только `CFR_EXPERIMENTAL_MULTI_GPU=1` для лабораторной работы.
 
 ## Ограничения железа
 1. **AMD GCN 1.0 (R9 270X, 2 ГБ):** максимум Vulkan 1.1/1.2, расширения 1.3+ не используются.

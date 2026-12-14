@@ -107,6 +107,12 @@ public sealed class DatabaseService
                 case "preferred_secondary_gpu_id" when uint.TryParse(val, out var sid):
                     s.PreferredSecondaryGpuId = sid;
                     break;
+                case "texture_quality" when int.TryParse(val, out var tq):
+                    s.TextureQuality = Math.Clamp(tq, 0, 2);
+                    break;
+                case "texture_trim_threshold" when int.TryParse(val, out var tt):
+                    s.TextureTrimThresholdPercent = Math.Clamp(tt, 50, 98);
+                    break;
             }
         }
         return s;
@@ -142,6 +148,8 @@ public sealed class DatabaseService
         Upsert("minimize_to_tray_on_close", s.MinimizeToTrayOnClose.ToString());
         Upsert("preferred_primary_gpu_id", s.PreferredPrimaryGpuId?.ToString() ?? string.Empty);
         Upsert("preferred_secondary_gpu_id", s.PreferredSecondaryGpuId?.ToString() ?? string.Empty);
+        Upsert("texture_quality", s.TextureQuality.ToString());
+        Upsert("texture_trim_threshold", s.TextureTrimThresholdPercent.ToString());
 
         tx.Commit();
     }

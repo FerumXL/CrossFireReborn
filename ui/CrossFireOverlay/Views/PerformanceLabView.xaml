@@ -159,6 +159,25 @@
                             <Run Text="   •   " Foreground="#8E9CB0" />
                             <Run Text="{Binding SchedulerDecision.Reason, Mode=OneWay, FallbackValue=''}" />
                         </TextBlock>
+                        <TextBlock Margin="0,10,0,0" Foreground="#8E9CB0" FontSize="12.5" TextWrapping="Wrap"
+                                   Text="{Binding TrialText, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Dual GPU measurement -->
+                <Border Style="{StaticResource PgCard}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,14">
+                            <controls:SectionTitle Text="Замер для двух карт" Accent="#F0B24A"
+                                                   Help="Один сценарий: пропускная способность каждой карты (x16 / x4), время пересылки кадра 1080p между картами и масштабирование AFR в тестовой сцене. Результат сохраняется отчётом .md и .json." />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Style="{StaticResource PgBtn}" Height="34" Margin="0,0,8,0" Content="Открыть отчёт"
+                                        Command="{Binding OpenDualMeasureReportCommand}" />
+                                <Button Style="{StaticResource PgBtn}" Height="34" Content="Запустить замер"
+                                        IsEnabled="{Binding IsDualMeasureRunning, Converter={StaticResource InvBool}}" Command="{Binding RunDualMeasureCommand}" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding DualMeasureText, Mode=OneWay}" Style="{StaticResource PgBody}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
 

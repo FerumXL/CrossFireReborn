@@ -237,6 +237,17 @@ SchedulerDecision AdaptiveMultiGpuScheduler::finalizeDecisionLocked(
     dec.gpu1EffectiveEmaMs = pacer_.gpu1EffectiveEmaMs();
     dec.pacedPresentIntervalMs = pacer_.pacedPresentIntervalMs();
     dec.switchCount = switchCount_;
+    {
+        const TrialStatus ts = trial_.status();
+        dec.trialPhase = toString(ts.phase);
+        dec.trialSummary = ts.summary;
+        dec.trialBaselineFps = ts.baselineAvgFps;
+        dec.trialCandidateFps = ts.candidateAvgFps;
+        dec.trialGainPct = ts.gainPct;
+        dec.trialLastAtMs = ts.lastTrialAtMs;
+        dec.trialCount = ts.trialCount;
+        dec.trialRollbacks = ts.rollbackCount;
+    }
     dec.reason = reason;
 
     if (active == SchedulerStrategy::ClassicAfr1to1) {
@@ -292,6 +303,23 @@ SchedulerDecision AdaptiveMultiGpuScheduler::evaluateWithPressures(
         return finalizeDecisionLocked(activeStrategy_, pressures, secondaryAvailable, secondaryIsIntegrated, reason);
     }
 
+    // Measured trial: with experimental multi-GPU on and a second GPU present, real FPS decides (no guessed thresholds).
+    lastSecondaryAvailable_ = secondaryAvailable;
+    trial_.setEnabled(experimentalMultiGpu_ && secondaryAvailable && haveFpsFeedback_);
+    if (trial_.enabled()) {
+        const TrialStatus ts = trial_.status();
+        SchedulerStrategy target = ts.requestedMode;
+        if (temporalPolicy_ == TemporalDependencyPolicy::StrictSequential &&
+            (target == SchedulerStrategy::AdaptiveAfr || target == SchedulerStrategy::ClassicAfr1to1 ||
+             target == SchedulerStrategy::HybridAfrCompute)) {
+            target = SchedulerStrategy::SingleGpu;
+        }
+        if (initialized_ && target != activeStrategy_) switchCount_++;
+        activeStrategy_ = target;
+        initialized_ = true;
+        return finalizeDecisionLocked(activeStrategy_, pressures, secondaryAvailable, secondaryIsIntegrated, ts.summary);
+    }
+
     // Auto mode with switching hysteresis (prevents per-frame mode flapping!)
     std::string candidateReason;
     SchedulerStrategy candidate = chooseAutoCandidateLocked(pressures, secondaryAvailable, secondaryIsIntegrated, candidateReason);
@@ -331,6 +359,28 @@ SchedulerDecision AdaptiveMultiGpuScheduler::evaluateWithPressures(
                              std::to_string(pendingStreak_) + "/" +
                              std::to_string(kMinSwitchHoldTicks) + "]";
     return finalizeDecisionLocked(activeStrategy_, pressures, secondaryAvailable, secondaryIsIntegrated, holdReason);
+}
+
+void AdaptiveMultiGpuScheduler::observeGameFps(uint64_t nowMs, double avgFps, double low1Fps) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (avgFps > 0.5) haveFpsFeedback_ = true;
+    trial_.setEnabled(experimentalMultiGpu_ && lastSecondaryAvailable_ && haveFpsFeedback_);
+    trial_.onFpsSample(nowMs, avgFps, low1Fps);
+}
+
+void AdaptiveMultiGpuScheduler::requestTrial() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    trial_.requestRetrial();
+}
+
+TrialStatus AdaptiveMultiGpuScheduler::getTrialStatus() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return trial_.status();
+}
+
+void AdaptiveMultiGpuScheduler::setTrialConfig(const TrialConfig& cfg) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    trial_.setConfig(cfg);
 }
 
 SchedulerDecision AdaptiveMultiGpuScheduler::evaluate(
