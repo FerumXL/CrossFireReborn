@@ -251,6 +251,21 @@ int copyEngineTests(Node nodes[2]) {
         std::printf("  %s %7.2f GB/s  data %s\n", c.name, gbps, ok ? "OK" : "WRONG (not delivered)");
         dst->Release();
     }
+    // reference: each card <-> system memory over its own PCIe slot (no bridge involved), same copy method
+    std::printf("--- reference: each card to/from system memory (its own PCIe slot) ---\n");
+    for (UINT n = 0; n < 2; ++n) {
+        const UINT m = 1u << n;
+        ID3D12Resource* up = makeBuf(D3D12_HEAP_TYPE_UPLOAD, m, m, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        ID3D12Resource* dev = makeBuf(D3D12_HEAP_TYPE_DEFAULT, m, 3, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);
+        ID3D12Resource* rbk = makeBuf(D3D12_HEAP_TYPE_READBACK, m, m, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        if (!up || !dev || !rbk) { std::printf("  node %u: cannot create buffers\n", n); continue; }
+        const double msUp = timeCopy(copyq[n], up, dev, bytes);
+        const double msDown = timeCopy(copyq[n], dev, rbk, bytes);
+        const double g = 1.0 / 1024.0;
+        std::printf("  node %u  system memory -> card: %6.2f GB/s | card -> system memory: %6.2f GB/s (copy queue)\n", n,
+                    msUp > 0 ? (bytes / 1048576.0) * g / (msUp / 1000.0) : 0, msDown > 0 ? (bytes / 1048576.0) * g / (msDown / 1000.0) : 0);
+        up->Release(); dev->Release(); rbk->Release();
+    }
     return 0;
 }
 } // namespace

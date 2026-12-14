@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -97,7 +98,8 @@ int main() {
     ID3D12CommandAllocator* alloc = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
     bool sawTitle = false;
-    while (GetTickCount() - t0 < 5000) {
+    const DWORD runMs = getenv("CFR_TEST_MS") ? static_cast<DWORD>(atoi(getenv("CFR_TEST_MS"))) : 5000;
+    while (GetTickCount() - t0 < runMs) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
@@ -173,6 +175,7 @@ int main() {
             ID3D12CommandList* ls[] = {list};
             queue->ExecuteCommandLists(1, ls);
         }
+        if (q2) q2->ExecuteCommandLists(0, nullptr);   // lets the timing stamps run on this queue
         HRESULT hr = sc->Present(0, 0);
         CHECK(SUCCEEDED(hr));
         total++;

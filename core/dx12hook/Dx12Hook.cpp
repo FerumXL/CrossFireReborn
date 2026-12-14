@@ -17,6 +17,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <tlhelp32.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
 
@@ -27,7 +28,9 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // ----------------------------------------------------------------------------------------------------------------
@@ -250,6 +253,12 @@ bool g_regInit = false;
 std::vector<uintptr_t> g_frameRts;                            // render targets bound this frame (unique)
 uint64_t g_frameRtBytes = 0, g_lastFrameRtCount = 0, g_lastFrameRtBytes = 0;
 
+// Cross-frame dependency measurement (decides whether AFR over two cards can work): resources written by the GPU in
+// frame N and touched again in frame N+1 would have to be copied between the cards.
+std::unordered_set<uintptr_t> g_wCur, g_tCur, g_wPrev;
+uint64_t g_depSumWT = 0, g_depSumWW = 0, g_depSumW = 0, g_depCntWT = 0, g_depFrames = 0, g_depMaxWT = 0;
+uint64_t g_resBytesLookup(uintptr_t r);
+
 void onPresent(IDXGISwapChain* sc) {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
@@ -290,6 +299,22 @@ void onPresent(IDXGISwapChain* sc) {
     LeaveCriticalSection(&g_statCs);
     if (g_regInit) {
         EnterCriticalSection(&g_regCs);
+        {
+            uint64_t wt = 0, ww = 0, w = 0, cwt = 0;
+            for (uintptr_t r : g_wCur) {
+                const uint64_t b = g_resBytesLookup(r);
+                w += b;
+                if (g_wPrev.count(r)) ww += b;
+            }
+            for (uintptr_t r : g_wPrev) if (g_tCur.count(r)) { wt += g_resBytesLookup(r); ++cwt; }
+            if (!g_wPrev.empty()) {
+                g_depSumWT += wt; g_depSumWW += ww; g_depSumW += w; g_depCntWT += cwt; ++g_depFrames;
+                g_depMaxWT = std::max(g_depMaxWT, wt);
+            }
+            g_wPrev.swap(g_wCur);
+            g_wCur.clear();
+            g_tCur.clear();
+        }
         g_lastFrameRtCount = g_frameRts.size();
         g_lastFrameRtBytes = g_frameRtBytes;
         g_frameRts.clear();
@@ -481,9 +506,12 @@ HRESULT STDMETHODCALLTYPE hookReserved(ID3D12Device* dev, const D3D12_RESOURCE_D
     return hr;
 }
 
+void regQueue(ID3D12CommandQueue* q, D3D12_COMMAND_LIST_TYPE t);
+
 HRESULT STDMETHODCALLTYPE hookQueue(ID3D12Device* dev, const D3D12_COMMAND_QUEUE_DESC* d, REFIID iid, void** out) {
     HRESULT hr = g_origQueue(dev, d, iid, out);
     if (SUCCEEDED(hr) && d) {
+        if (out && *out) regQueue(static_cast<ID3D12CommandQueue*>(*out), d->Type);
         if (d->Type == D3D12_COMMAND_LIST_TYPE_DIRECT) InterlockedIncrement64(&g_queueDirect);
         else if (d->Type == D3D12_COMMAND_LIST_TYPE_COMPUTE) InterlockedIncrement64(&g_queueCompute);
         else if (d->Type == D3D12_COMMAND_LIST_TYPE_COPY) InterlockedIncrement64(&g_queueCopy);
@@ -491,10 +519,245 @@ HRESULT STDMETHODCALLTYPE hookQueue(ID3D12Device* dev, const D3D12_COMMAND_QUEUE
     return hr;
 }
 
+// ----------------------------------------------------------------------------------------------------------------
+// GPU timing per ExecuteCommandLists batch (enabled by the file cfr_dx12_timing.txt next to the game exe).
+// A tiny list with a GPU timestamp is submitted before every batch on the game's DIRECT and COMPUTE queues; the time of
+// a batch is the difference of two neighbouring stamps (it includes waits on other queues). Each batch is described by
+// what its lists contain (draws, dispatches, indirect, copies, bytes written/read according to resource barriers).
+// ----------------------------------------------------------------------------------------------------------------
+struct ListStat { uint32_t draws = 0, disp = 0, ind = 0, copies = 0; uint64_t wbytes = 0, rbytes = 0; };
+CRITICAL_SECTION g_lsCs;
+bool g_lsInit = false;
+std::unordered_map<void*, ListStat> g_ls;
+volatile LONG g_timingOn = 0;
+
+enum LsField { LS_DRAW, LS_DISP, LS_IND, LS_COPY };
+void lsNote(void* l, LsField f) {
+    if (!g_timingOn) return;
+    EnterCriticalSection(&g_lsCs);
+    ListStat& st = g_ls[l];
+    if (f == LS_DRAW) st.draws++; else if (f == LS_DISP) st.disp++; else if (f == LS_IND) st.ind++; else st.copies++;
+    LeaveCriticalSection(&g_lsCs);
+}
+void lsBytes(void* l, uint64_t w, uint64_t r) {
+    if (!g_timingOn || (!w && !r)) return;
+    EnterCriticalSection(&g_lsCs);
+    ListStat& st = g_ls[l];
+    st.wbytes += w; st.rbytes += r;
+    LeaveCriticalSection(&g_lsCs);
+}
+
+constexpr uint32_t kStamps = 4096, kSeg = 32, kSegs = kStamps / kSeg;
+struct BatchMeta { uint32_t lists = 0, draws = 0, disp = 0, ind = 0, copies = 0; uint64_t wbytes = 0, rbytes = 0, frame = 0; };
+struct Stamper {
+    ID3D12CommandQueue* q = nullptr;
+    D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    ID3D12QueryHeap* heap = nullptr;
+    ID3D12Resource* rb = nullptr;
+    ID3D12CommandAllocator* al = nullptr;
+    ID3D12GraphicsCommandList* stamp[kStamps] = {};
+    ID3D12GraphicsCommandList* res[kSegs] = {};
+    ID3D12Fence* fence = nullptr;
+    UINT64 freq = 1;
+    volatile LONG ready = 0;
+    CRITICAL_SECTION cs;
+    uint64_t next = 0;
+    uint64_t nextEnd = kSeg;   // next segment end (stamp index) to read
+    BatchMeta meta[kStamps];
+};
+constexpr int kMaxQ = 6;
+struct QReg { ID3D12CommandQueue* q; D3D12_COMMAND_LIST_TYPE type; };
+QReg g_qreg[kMaxQ] = {};
+volatile LONG g_qregCount = 0;
+Stamper* g_st[kMaxQ] = {};
+
+// aggregated results for the log
+struct BatchRes { int queue; uint64_t frame; uint32_t idx; double ms; BatchMeta m; };
+CRITICAL_SECTION g_resCs;
+std::vector<BatchRes> g_batchRes;   // since the last log line
+uint64_t g_batchTotal = 0;
+
+void regQueue(ID3D12CommandQueue* q, D3D12_COMMAND_LIST_TYPE t) {
+    LONG n = g_qregCount;
+    if (n >= kMaxQ) return;
+    g_qreg[n] = {q, t};
+    InterlockedIncrement(&g_qregCount);
+}
+
+void createStamper(int qi) {
+    Stamper* st = new Stamper();
+    InitializeCriticalSection(&st->cs);
+    st->q = g_qreg[qi].q;
+    st->type = g_qreg[qi].type;
+    ID3D12Device* dev = nullptr;
+    if (FAILED(st->q->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || !dev) { delete st; return; }
+    if (FAILED(st->q->GetTimestampFrequency(&st->freq)) || st->freq == 0) { delete st; return; }
+    D3D12_QUERY_HEAP_DESC qh{};
+    qh.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    qh.Count = kStamps;
+    qh.NodeMask = 0;
+    if (FAILED(dev->CreateQueryHeap(&qh, __uuidof(ID3D12QueryHeap), reinterpret_cast<void**>(&st->heap)))) { logf("timing: CreateQueryHeap failed"); delete st; return; }
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    hp.CreationNodeMask = 1; hp.VisibleNodeMask = 1;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = 65536; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+    rd.Format = DXGI_FORMAT_UNKNOWN;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&st->rb)))) {
+        logf("timing: readback buffer failed"); delete st; return;
+    }
+    if (FAILED(dev->CreateCommandAllocator(st->type, __uuidof(ID3D12CommandAllocator), reinterpret_cast<void**>(&st->al)))) { delete st; return; }
+    if (FAILED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), reinterpret_cast<void**>(&st->fence)))) { delete st; return; }
+    for (uint32_t i = 0; i < kStamps; ++i) {
+        if (FAILED(dev->CreateCommandList(0, st->type, st->al, nullptr, __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void**>(&st->stamp[i])))) { logf("timing: stamp list %u failed", i); delete st; return; }
+        st->stamp[i]->EndQuery(st->heap, D3D12_QUERY_TYPE_TIMESTAMP, i);
+        st->stamp[i]->Close();
+    }
+    for (uint32_t k = 0; k < kSegs; ++k) {
+        if (FAILED(dev->CreateCommandList(0, st->type, st->al, nullptr, __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void**>(&st->res[k])))) { delete st; return; }
+        const UINT64 off = static_cast<UINT64>(k) * 33 * 8;
+        if (k > 0) {
+            st->res[k]->ResolveQueryData(st->heap, D3D12_QUERY_TYPE_TIMESTAMP, (k - 1) * kSeg, 33, st->rb, off);
+        } else {
+            st->res[k]->ResolveQueryData(st->heap, D3D12_QUERY_TYPE_TIMESTAMP, kStamps - kSeg, kSeg, st->rb, off);
+            st->res[k]->ResolveQueryData(st->heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, 1, st->rb, off + kSeg * 8);
+        }
+        st->res[k]->Close();
+    }
+    g_st[qi] = st;
+    InterlockedExchange(&st->ready, 1);
+    logf("timing: stamper ready on queue %d (%s), frequency %llu Hz", qi, st->type == D3D12_COMMAND_LIST_TYPE_DIRECT ? "direct" : "compute", static_cast<unsigned long long>(st->freq));
+}
+
+// reporter thread: create stampers, read finished segments
+void timingPoll() {
+    if (!g_timingOn) return;
+    for (int i = 0; i < g_qregCount && i < kMaxQ; ++i)
+        if (!g_st[i] && (g_qreg[i].type == D3D12_COMMAND_LIST_TYPE_DIRECT || g_qreg[i].type == D3D12_COMMAND_LIST_TYPE_COMPUTE)) createStamper(i);
+    for (int i = 0; i < kMaxQ; ++i) {
+        Stamper* st = g_st[i];
+        if (!st || !st->ready) continue;
+        const uint64_t cv = st->fence->GetCompletedValue();
+        if (cv > st->nextEnd + (kStamps - 3 * kSeg)) st->nextEnd = (cv / kSeg) * kSeg;   // fell behind: skip
+        while (st->nextEnd <= cv) {
+            const uint64_t e = st->nextEnd;
+            const uint32_t k = static_cast<uint32_t>((e / kSeg) % kSegs);
+            void* p = nullptr;
+            D3D12_RANGE rr{static_cast<SIZE_T>(k) * 33 * 8, static_cast<SIZE_T>(k) * 33 * 8 + 33 * 8};
+            if (SUCCEEDED(st->rb->Map(0, &rr, &p))) {
+                const uint64_t* ts = reinterpret_cast<const uint64_t*>(static_cast<const char*>(p) + static_cast<size_t>(k) * 33 * 8);
+                EnterCriticalSection(&st->cs);
+                std::vector<BatchRes> local;
+                for (uint32_t j = 0; j < kSeg; ++j) {
+                    const uint64_t idx = e - kSeg + j;
+                    if (ts[j + 1] < ts[j]) continue;
+                    BatchRes br{};
+                    br.queue = i;
+                    br.idx = static_cast<uint32_t>(idx);
+                    br.ms = static_cast<double>(ts[j + 1] - ts[j]) * 1000.0 / static_cast<double>(st->freq);
+                    br.m = st->meta[idx % kStamps];
+                    br.frame = br.m.frame;
+                    local.push_back(br);
+                }
+                LeaveCriticalSection(&st->cs);
+                D3D12_RANGE wr{0, 0};
+                st->rb->Unmap(0, &wr);
+                EnterCriticalSection(&g_resCs);
+                for (auto& b : local) { if (g_batchRes.size() < 200000) g_batchRes.push_back(b); ++g_batchTotal; }
+                LeaveCriticalSection(&g_resCs);
+            }
+            st->nextEnd += kSeg;
+        }
+    }
+}
+
+void timingLog() {
+    if (!g_timingOn) return;
+    std::vector<BatchRes> v;
+    EnterCriticalSection(&g_resCs);
+    v.swap(g_batchRes);
+    LeaveCriticalSection(&g_resCs);
+    if (v.size() < 20) { logf("timing: only %zu batches measured in this window", v.size()); return; }
+    uint64_t fmin = ~0ull, fmax = 0;
+    for (auto& b : v) { fmin = std::min(fmin, b.frame); fmax = std::max(fmax, b.frame); }
+    const double nf = static_cast<double>(std::max<uint64_t>(fmax - fmin, 1));
+    // totals per class and per queue (per frame)
+    double msG[kMaxQ] = {}, msC[kMaxQ] = {}, msM[kMaxQ] = {}, msO[kMaxQ] = {};
+    double draws = 0, disp = 0, ind = 0, wb = 0, rb = 0;
+    for (auto& b : v) {
+        const bool g = b.m.draws > 0, c = (b.m.disp > 0 || b.m.ind > 0);
+        double* t = (g && c) ? msM : g ? msG : c ? msC : msO;
+        t[b.queue] += b.ms;
+        draws += b.m.draws; disp += b.m.disp; ind += b.m.ind;
+        wb += static_cast<double>(b.m.wbytes); rb += static_cast<double>(b.m.rbytes);
+    }
+    for (int q = 0; q < kMaxQ; ++q) {
+        const double all = msG[q] + msC[q] + msM[q] + msO[q];
+        if (all <= 0) continue;
+        logf("timing queue %d (%s), per frame: %.2f ms = draw-only batches %.2f | compute-only %.2f | mixed %.2f | other %.2f", q,
+             g_st[q] && g_st[q]->type == D3D12_COMMAND_LIST_TYPE_COMPUTE ? "compute" : "direct", all / nf, msG[q] / nf, msC[q] / nf, msM[q] / nf, msO[q] / nf);
+    }
+    logf("timing contents per frame: %.0f draws, %.0f dispatches, %.0f indirect | barrier-written %.0f MB, barrier-read %.0f MB | %zu batches over %.0f frames",
+         draws / nf, disp / nf, ind / nf, wb / nf / 1048576.0, rb / nf / 1048576.0, v.size(), nf);
+    // one typical frame in detail: the frame with the median total direct-queue time
+    std::map<uint64_t, double> perFrame;
+    for (auto& b : v) if (b.queue >= 0 && g_st[b.queue] && g_st[b.queue]->type == D3D12_COMMAND_LIST_TYPE_DIRECT) perFrame[b.frame] += b.ms;
+    std::vector<std::pair<double, uint64_t>> pf;
+    for (auto& kv : perFrame) if (kv.first > fmin && kv.first < fmax) pf.emplace_back(kv.second, kv.first);
+    if (pf.empty()) return;
+    std::sort(pf.begin(), pf.end());
+    const uint64_t pick = pf[pf.size() / 2].second;
+    std::vector<BatchRes> one;
+    for (auto& b : v) if (b.frame == pick) one.push_back(b);
+    std::sort(one.begin(), one.end(), [](const BatchRes& a, const BatchRes& b) { return a.queue != b.queue ? a.queue < b.queue : a.idx < b.idx; });
+    std::string line;
+    int shown = 0;
+    for (auto& b : one) {
+        if (b.ms < 0.15 && shown >= 12) continue;
+        char buf[200];
+        snprintf(buf, sizeof(buf), "%sq%d:%.2fms[%ul d%u c%u i%u cp%u w%.0f r%.0f]", shown ? " " : "", b.queue, b.ms, b.m.lists, b.m.draws, b.m.disp, b.m.ind, b.m.copies,
+                 static_cast<double>(b.m.wbytes) / 1048576.0, static_cast<double>(b.m.rbytes) / 1048576.0);
+        line += buf;
+        if (++shown >= 60) break;
+    }
+    logf("timing frame map (frame %llu, %zu batches; ms [lists draws dispatch indirect copies writtenMB readMB]): %s", static_cast<unsigned long long>(pick), one.size(), line.c_str());
+}
+
 void STDMETHODCALLTYPE hookExec(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* lists) {
     InterlockedIncrement64(&g_execCalls);
     InterlockedAdd64(&g_execLists, static_cast<LONG64>(n));
+    Stamper* st = nullptr;
+    if (g_timingOn) {
+        for (int i = 0; i < kMaxQ; ++i) if (g_st[i] && g_st[i]->q == q && g_st[i]->ready) { st = g_st[i]; break; }
+    }
+    if (!st) { g_origExec(q, n, lists); return; }
+    BatchMeta bm{};
+    bm.lists = n;
+    EnterCriticalSection(&g_lsCs);
+    for (UINT i = 0; i < n; ++i) {
+        auto it = g_ls.find(lists[i]);
+        if (it == g_ls.end()) continue;
+        bm.draws += it->second.draws; bm.disp += it->second.disp; bm.ind += it->second.ind; bm.copies += it->second.copies;
+        bm.wbytes += it->second.wbytes; bm.rbytes += it->second.rbytes;
+        g_ls.erase(it);
+    }
+    LeaveCriticalSection(&g_lsCs);
+    bm.frame = g_frames;
+    EnterCriticalSection(&st->cs);
+    const uint64_t sidx = st->next++;
+    st->meta[sidx % kStamps] = bm;
+    ID3D12CommandList* sl[1] = {st->stamp[sidx % kStamps]};
+    g_origExec(q, 1, sl);
+    if (sidx > 0 && sidx % kSeg == 0) {
+        ID3D12CommandList* rl[1] = {st->res[(sidx / kSeg) % kSegs]};
+        g_origExec(q, 1, rl);
+        q->Signal(st->fence, sidx);
+    }
     g_origExec(q, n, lists);
+    LeaveCriticalSection(&st->cs);
 }
 
 // ----------------------------------------------------------------------------------------------------------------
@@ -575,32 +838,64 @@ void* g_orig[80] = {};
 
 void STDMETHODCALLTYPE hookDraw(void* l, UINT a, UINT b, UINT c, UINT d) {
     InterlockedIncrement64(&g_cDraw);
+    lsNote(l, LS_DRAW);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, UINT, UINT, UINT)>(g_orig[12])(l, a, b, c, d);
 }
 void STDMETHODCALLTYPE hookDrawIdx(void* l, UINT a, UINT b, UINT c, INT d, UINT e) {
     InterlockedIncrement64(&g_cDrawIdx);
+    lsNote(l, LS_DRAW);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, UINT, UINT, INT, UINT)>(g_orig[13])(l, a, b, c, d, e);
 }
 void STDMETHODCALLTYPE hookDispatch(void* l, UINT x, UINT y, UINT z) {
     InterlockedIncrement64(&g_cDispatch);
+    lsNote(l, LS_DISP);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, UINT, UINT)>(g_orig[14])(l, x, y, z);
 }
 void STDMETHODCALLTYPE hookCopyBuf(void* l, void* dst, UINT64 dOff, void* src, UINT64 sOff, UINT64 n) {
     InterlockedIncrement64(&g_cCopyBuf);
+    lsNote(l, LS_COPY);
     InterlockedAdd64(&g_copyBufBytes, static_cast<LONG64>(n));
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, void*, UINT64, void*, UINT64, UINT64)>(g_orig[15])(l, dst, dOff, src, sOff, n);
 }
 void STDMETHODCALLTYPE hookCopyTex(void* l, const void* dst, UINT x, UINT y, UINT z, const void* src, const void* box) {
     InterlockedIncrement64(&g_cCopyTex);
+    lsNote(l, LS_COPY);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, const void*, UINT, UINT, UINT, const void*, const void*)>(g_orig[16])(l, dst, x, y, z, src, box);
 }
 void STDMETHODCALLTYPE hookCopyRes(void* l, void* dst, void* src) {
     InterlockedIncrement64(&g_cCopyRes);
+    lsNote(l, LS_COPY);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, void*, void*)>(g_orig[17])(l, dst, src);
+}
+uint64_t g_resBytesLookup(uintptr_t r) {
+    auto it = g_resources.find(r);
+    return it == g_resources.end() ? 0 : it->second.bytes;
 }
 void STDMETHODCALLTYPE hookBarrier(void* l, UINT n, const void* b) {
     InterlockedIncrement64(&g_cBarrierCalls);
     InterlockedAdd64(&g_cBarriers, n);
+    if (g_regInit && b && n && n < 4096) {
+        const D3D12_RESOURCE_BARRIER* bb = static_cast<const D3D12_RESOURCE_BARRIER*>(b);
+        const D3D12_RESOURCE_STATES kWrite = static_cast<D3D12_RESOURCE_STATES>(D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_UNORDERED_ACCESS |
+                                                                                D3D12_RESOURCE_STATE_DEPTH_WRITE | D3D12_RESOURCE_STATE_COPY_DEST);
+        uint64_t wsum = 0, rsum = 0;
+        EnterCriticalSection(&g_regCs);
+        for (UINT i = 0; i < n; ++i) {
+            if (bb[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && bb[i].Transition.pResource) {
+                const uintptr_t r = reinterpret_cast<uintptr_t>(bb[i].Transition.pResource);
+                g_tCur.insert(r);
+                if (bb[i].Transition.StateAfter & kWrite) { g_wCur.insert(r); wsum += g_resBytesLookup(r); }
+                else rsum += g_resBytesLookup(r);
+            } else if (bb[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV && bb[i].UAV.pResource) {
+                const uintptr_t r = reinterpret_cast<uintptr_t>(bb[i].UAV.pResource);
+                g_tCur.insert(r);
+                g_wCur.insert(r);
+                wsum += g_resBytesLookup(r);
+            }
+        }
+        LeaveCriticalSection(&g_regCs);
+        lsBytes(l, wsum, rsum);
+    }
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, const void*)>(g_orig[26])(l, n, b);
 }
 void STDMETHODCALLTYPE hookSetHeaps(void* l, UINT n, void* const* h) {
@@ -614,6 +909,7 @@ void STDMETHODCALLTYPE hookSetRts(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HA
         auto v = g_viewToResource.find(handle);
         if (v == g_viewToResource.end()) return;
         const uintptr_t res = v->second;
+        g_wCur.insert(res); g_tCur.insert(res);
         for (uintptr_t r : g_frameRts) if (r == res) return;
         if (g_frameRts.size() < 512) {
             g_frameRts.push_back(res);
@@ -632,6 +928,7 @@ void STDMETHODCALLTYPE hookSetRts(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HA
 }
 void STDMETHODCALLTYPE hookExecIndirect(void* l, void* sig, UINT max, void* args, UINT64 off, void* cnt, UINT64 cOff) {
     InterlockedIncrement64(&g_cExecIndirect);
+    lsNote(l, LS_IND);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, void*, UINT, void*, UINT64, void*, UINT64)>(g_orig[59])(l, sig, max, args, off, cnt, cOff);
 }
 void STDMETHODCALLTYPE hookBuildAS(void* l, const void* desc, UINT n, const void* post) {
@@ -641,6 +938,70 @@ void STDMETHODCALLTYPE hookBuildAS(void* l, const void* desc, UINT n, const void
 void STDMETHODCALLTYPE hookDispatchRays(void* l, const void* desc) {
     InterlockedIncrement64(&g_cDispatchRays);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, const void*)>(g_orig[76])(l, desc);
+}
+
+// Crash diagnostics: logs the first serious exceptions (code, address, module+offset) so a crash in the game can be traced.
+volatile LONG g_vehCount = 0;
+LONG WINAPI cfrVeh(EXCEPTION_POINTERS* ep) {
+    if (!ep || !ep->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
+    const DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code != 0xC0000005 && code != 0xC0000094 && code != 0xC000001D && code != 0xC0000409 && code != 0xC0000374 && code != 0x887A0005 && code != 0xC00000FD) return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&g_vehCount) > 6) return EXCEPTION_CONTINUE_SEARCH;
+    void* addr = ep->ExceptionRecord->ExceptionAddress;
+    HMODULE m = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(addr), &m) && m)
+        GetModuleFileNameA(m, name, MAX_PATH);
+    const char* base = strrchr(name, '\\');
+    logf("EXCEPTION 0x%08lX at %p in %s +0x%llX (thread %lu)%s", code, addr, base ? base + 1 : name,
+         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(m)), GetCurrentThreadId(),
+         (code == 0xC0000005 && ep->ExceptionRecord->NumberParameters >= 2) ? (ep->ExceptionRecord->ExceptionInformation[0] == 1 ? " (write)" : " (read)") : "");
+    if (code == 0xC0000005 && ep->ExceptionRecord->NumberParameters >= 2)
+        logf("  access address %p", reinterpret_cast<void*>(ep->ExceptionRecord->ExceptionInformation[1]));
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// ---- CPU load: decides whether a frame is limited by the CPU (one busy thread) or by the GPU --------------------------
+struct CpuSample { uint64_t wall = 0, sysBusy = 0, sysTotal = 0; std::unordered_map<DWORD, uint64_t> thr; };
+uint64_t ft64(const FILETIME& f) { return (static_cast<uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime; }
+CpuSample takeCpuSample() {
+    CpuSample c;
+    FILETIME i, k, u;
+    if (GetSystemTimes(&i, &k, &u)) { c.sysTotal = ft64(k) + ft64(u); c.sysBusy = c.sysTotal - ft64(i); }
+    FILETIME now; GetSystemTimeAsFileTime(&now); c.wall = ft64(now);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        THREADENTRY32 te{}; te.dwSize = sizeof(te);
+        const DWORD pid = GetCurrentProcessId();
+        for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+            if (te.th32OwnerProcessID != pid) continue;
+            HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
+            if (!h) continue;
+            FILETIME cr, ex, ke, us;
+            if (GetThreadTimes(h, &cr, &ex, &ke, &us)) c.thr[te.th32ThreadID] = ft64(ke) + ft64(us);
+            CloseHandle(h);
+        }
+        CloseHandle(snap);
+    }
+    return c;
+}
+void logCpu(const CpuSample& a, const CpuSample& b) {
+    const double wall = static_cast<double>(b.wall - a.wall);
+    if (wall <= 0) return;
+    std::vector<std::pair<double, DWORD>> top;
+    double sum = 0;
+    for (const auto& kv : b.thr) {
+        auto it = a.thr.find(kv.first);
+        const double d = static_cast<double>(kv.second - (it == a.thr.end() ? kv.second : it->second));
+        sum += d;
+        top.emplace_back(d / wall * 100.0, kv.first);
+    }
+    std::sort(top.begin(), top.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+    const double sysT = static_cast<double>(b.sysTotal - a.sysTotal);
+    const double sysPct = sysT > 0 ? static_cast<double>(b.sysBusy - a.sysBusy) / sysT * 100.0 : 0;
+    logf("CPU: system %.0f%% | game process %.0f%% of one core (%.0f%% of all) | busiest threads (%% of one core): %.0f, %.0f, %.0f, %.0f",
+         sysPct, sum / wall * 100.0, sysT > 0 ? sum / sysT * 100.0 : 0.0, top.size() > 0 ? top[0].first : 0.0, top.size() > 1 ? top[1].first : 0.0,
+         top.size() > 2 ? top[2].first : 0.0, top.size() > 3 ? top[3].first : 0.0);
 }
 
 // ---- debug markers (PIX events): pass names of the game's frame ----------------------------------------------------
@@ -1059,6 +1420,19 @@ DWORD WINAPI reporterThread(LPVOID) {
             logf("residency priorities enabled (render targets, depth and UAV textures get a higher priority)");
         }
     }
+    {
+        std::wstring dir = exePath();
+        size_t sl = dir.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) dir.resize(sl + 1);
+        if (GetFileAttributesW((dir + L"cfr_dx12_timing.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            InitializeCriticalSection(&g_lsCs);
+            InitializeCriticalSection(&g_resCs);
+            g_lsInit = true;
+            InterlockedExchange(&g_timingOn, 1);
+            logf("GPU timing per batch ENABLED (cfr_dx12_timing.txt)");
+        }
+    }
+    AddVectoredExceptionHandler(1, cfrVeh);
     bool installed = false;
     for (int attempt = 1; attempt <= 6 && !g_stop && !installed; ++attempt) {
         installed = installPresentHook();
@@ -1081,10 +1455,12 @@ DWORD WINAPI reporterThread(LPVOID) {
     bool warnedNoFrames = false;
     uint64_t lastLogFrames = 0;
     uint64_t prevCompFrames = 0;
+    CpuSample cpuPrev = takeCpuSample();
     LONG64 pDraw = 0, pDrawIdx = 0, pDisp = 0, pCbuf = 0, pCtex = 0, pCres = 0, pBarCalls = 0, pBars = 0, pHeaps = 0, pInd = 0, pBas = 0, pRays = 0, pCbytes = 0;
     while (!g_stop) {
         Sleep(500);
         tick += 500;
+        timingPoll();
         Snapshot s = takeSnapshot();
 
         if (InterlockedExchange(&g_deviceInfoDirty, 0)) {
@@ -1130,6 +1506,21 @@ DWORD WINAPI reporterThread(LPVOID) {
                      static_cast<double>(g_vram.usage) / 1048576.0, static_cast<double>(g_vram.budget) / 1048576.0,
                      static_cast<double>(g_vram.sysUsage) / 1048576.0);
                 lastLogFrames = s.frames;
+                timingLog();
+                if (g_regInit) {
+                    EnterCriticalSection(&g_regCs);
+                    if (g_depFrames) {
+                        const double fr = static_cast<double>(g_depFrames), mb = 1048576.0;
+                        logf("AFR dependency (per frame): written by GPU %.0f MB | written and touched again next frame %.0f MB (%.0f resources, max %.0f MB) | written in both frames %.0f MB",
+                             static_cast<double>(g_depSumW) / fr / mb, static_cast<double>(g_depSumWT) / fr / mb, static_cast<double>(g_depCntWT) / fr,
+                             static_cast<double>(g_depMaxWT) / mb, static_cast<double>(g_depSumWW) / fr / mb);
+                        g_depSumWT = g_depSumWW = g_depSumW = g_depCntWT = g_depFrames = g_depMaxWT = 0;
+                    }
+                    LeaveCriticalSection(&g_regCs);
+                }
+                CpuSample cpuNow = takeCpuSample();
+                logCpu(cpuPrev, cpuNow);
+                cpuPrev = std::move(cpuNow);
             }
             if (g_resourceHooksOn > 0) {
                 const double mb = 1048576.0;
