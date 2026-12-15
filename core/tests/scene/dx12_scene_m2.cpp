@@ -30,6 +30,7 @@ constexpr UINT kTileStride = 256;
 constexpr UINT kSlotShadow = 128, kSlotLights = 129, kSlotTilesSrv = 130, kSlotDepth = 131, kSlotLightsC = 132, kSlotTilesUav = 133,
                kSlotColor = 134, kSlotRemote = 140 /* +s */, kSlotPacked = 143 /* +s */, kSlotFinal = 146, kHeapSlots = 160;
 constexpr UINT kQ = 8;
+constexpr UINT kGQ = 32;   // per-frame timestamps of the material groups of one node (up to 31 materials)
 
 IDXGIFactory4* g_fac = nullptr;
 IDXGIAdapter1* g_adapter = nullptr;
@@ -520,6 +521,10 @@ struct Node {
     UINT64 tsFreq = 1;
     D3D12_VERTEX_BUFFER_VIEW vbv{};
     D3D12_INDEX_BUFFER_VIEW ibv{};
+    ID3D12QueryHeap* gq = nullptr;           // run-time timestamps, one per material group of the frame (dynamic balancing)
+    ID3D12Resource* gqbuf = nullptr;
+    std::vector<UINT> slotMats[kFrames];     // material of every group of the frame that used this slot
+    bool slotValid[kFrames] = {};
     std::vector<ID3D12Resource*> tex;
     std::vector<char> have;
     UINT64 texBytes = 0;
@@ -590,7 +595,7 @@ bool ensureTextures(Node& n, const std::vector<char>& set, std::vector<ImgData>&
     for (size_t i = 0; i < set.size(); ++i) {
         if (!set[i] || n.have[i]) continue;
         UINT64 bytes = 0;
-        if (!imgs[i].ok && g_gen) g_gen(i);
+        if ((!imgs[i].ok || imgs[i].mips.empty()) && g_gen) g_gen(i);   // stress images are freed after an upload: make again for the second node
         if (!uploadTexture(n, imgs[i], sc.imgSrgb[i] != 0, n.tex[i], bytes)) return false;
         n.texBytes += bytes;
         n.have[i] = 1;
@@ -977,14 +982,22 @@ void recordMain(Node& n, UINT s, const Scene2& S, const F4& view, const F4& proj
         const std::vector<DrawItem>& list = calib ? n.calibDraws : n.own;
         int lastMat = -1;
         UINT g = 0;
+        const bool track = !calib && n.gq != nullptr;
+        if (track) n.slotMats[s].clear();
         for (const DrawItem& d : list) {
             const int ds = sc.mats[d.material].doubleSided;
             if (calib && d.material != lastMat) { cl->EndQuery(n.mqh, D3D12_QUERY_TYPE_TIMESTAMP, g++); lastMat = d.material; }
+            if (track && d.material != lastMat && g < kGQ - 1) { cl->EndQuery(n.gq, D3D12_QUERY_TYPE_TIMESTAMP, s * kGQ + g++); n.slotMats[s].push_back(static_cast<UINT>(d.material)); lastMat = d.material; }
             if (ds != cur) { cl->SetPipelineState(n.p.main[ds]); cur = ds; }
             cl->SetGraphicsRoot32BitConstants(0, 12, &gm[d.material], 20);
             cl->DrawIndexedInstanced(d.indexCount, 1, d.startIndex, d.baseVertex, 0);
         }
         if (calib) cl->EndQuery(n.mqh, D3D12_QUERY_TYPE_TIMESTAMP, g);
+        if (track) {
+            cl->EndQuery(n.gq, D3D12_QUERY_TYPE_TIMESTAMP, s * kGQ + g);
+            cl->ResolveQueryData(n.gq, D3D12_QUERY_TYPE_TIMESTAMP, s * kGQ, g + 1, n.gqbuf, static_cast<UINT64>(s) * kGQ * 8);
+            n.slotValid[s] = true;
+        }
     }
     setQuery(4);
 }
@@ -1025,6 +1038,8 @@ int run(int argc, char** argv) {
     bool single = false, noShadow = false, swapNodes = false, shareSet = false;
     UINT stressSize = 0;
     int shotFramesArg = 240;
+    bool staticOnly = false, fly = false, framesGiven = false;
+    double maxRepMB = 1e9;
     float share0 = 0.5f;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--scene") && i + 1 < argc) scenePath = argv[++i];
@@ -1036,7 +1051,10 @@ int run(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--single")) single = true;
         else if (!std::strcmp(argv[i], "--noshadow")) noShadow = true;
         else if (!std::strcmp(argv[i], "--stress") && i + 1 < argc) stressSize = static_cast<UINT>(std::clamp(std::atoi(argv[++i]), 0, 8192));
-        else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) shotFramesArg = std::clamp(std::atoi(argv[++i]), 20, 2000);
+        else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) { shotFramesArg = std::clamp(std::atoi(argv[++i]), 20, 4000); framesGiven = true; }
+        else if (!std::strcmp(argv[i], "--fly")) fly = true;   // with --shot: the camera flies a loop through the 3 views (moving-camera benchmark)
+        else if (!std::strcmp(argv[i], "--static")) staticOnly = true;   // no run-time rebalancing (the fixed split of the calibration)
+        else if (!std::strcmp(argv[i], "--maxrep") && i + 1 < argc) maxRepMB = std::max(0.0, std::atof(argv[++i]));   // MB of replica textures allowed per node
         else if (!std::strcmp(argv[i], "--swap")) swapNodes = true;   // debugging: exchange the roles of the two nodes
     }
     if (scenePath.empty()) {
@@ -1161,7 +1179,7 @@ int run(int argc, char** argv) {
 
     // draw lists sorted by pipeline state
     std::vector<DrawItem> allDraws = sc.draws;
-    std::stable_sort(allDraws.begin(), allDraws.end(), [&](const DrawItem& a, const DrawItem& b) { return drawKey(sc, a) < drawKey(sc, b); });
+    std::stable_sort(allDraws.begin(), allDraws.end(), [&](const DrawItem& a, const DrawItem& b) { const int ka = drawKey(sc, a), kb = drawKey(sc, b); return ka != kb ? ka < kb : a.material < b.material; });
     for (UINT i = 0; i < nNodes; ++i) nd[i].all = allDraws;
     nd[0].own = allDraws;   // calibration renders everything on node 0
 
@@ -1169,6 +1187,9 @@ int run(int argc, char** argv) {
     std::vector<char> maskSet(sc.imgPath.size(), 0);
     for (const auto& mi : sc.mats) if (mi.alphaMode == 1 && mi.tex[0] >= 0) maskSet[mi.tex[0]] = 1;
     std::vector<int> matNode(sc.mats.size(), 0);
+    std::vector<char> movable(sc.mats.size(), 0);   // textures on both nodes: may change node at run time
+    std::vector<double> estMs(sc.mats.size(), 0.0);   // estimated main-pass GPU time of every material (updated from the timestamps)
+    const bool dynamic = !single && !staticOnly;
 
     // ---- memory stress (--stress S): every opaque material gets its OWN unique S x S base-colour texture (synthetic, upscaled from the
     // original). Together they are larger than one card's video memory, so one card has to spill into system memory. ----
@@ -1365,12 +1386,30 @@ int run(int argc, char** argv) {
         for (int m : matNode) ++cntMat[m];
         rep("[split] calibration on %zu held-out camera poses (measured main-pass GPU time per material): %.2f ms in total on average; node 0 gets %d materials = %.2f ms (%.1f%%), node 1 gets %d materials = %.2f ms (%.1f%%); predicted frame time of the slower node, averaged over the poses: %.2f ms\n",
             V, total, cntMat[0], c[0], 100.0 * c[0] / std::max(total, 1e-9), cntMat[1], c[1], 100.0 * c[1] / std::max(total, 1e-9), bestF);
+        estMs = matMs;
+        // replicas for dynamic balancing: a material whose textures ALSO fit on the other node may be moved between the nodes at run time.
+        // The heaviest materials get replicas first, while both nodes stay within their video-memory budget.
+        if (dynamic) {
+            double usage[2] = {maskMB, maskMB};
+            for (size_t m = 0; m < M; ++m) usage[matNode[m]] += matMB[m];
+            std::vector<int> byCost(M);
+            for (size_t i = 0; i < M; ++i) byCost[i] = static_cast<int>(i);
+            std::sort(byCost.begin(), byCost.end(), [&](int a, int b) { return matMs[a] > matMs[b]; });
+            double repMB = 0;
+            size_t nMov = 0;
+            for (int m : byCost) {
+                if (matMs[m] < 0.05) continue;
+                const int o = 1 - matNode[m];
+                if (usage[o] + matMB[m] <= capMB - 100.0 && repMB + matMB[m] <= maxRepMB) { movable[m] = 1; usage[o] += matMB[m]; repMB += matMB[m]; ++nMov; }
+            }
+            rep("[dynamic] %zu of %zu materials get a replica on the other node (%.0f MB of replica textures); expected texture memory in use: node 0 %.0f MB, node 1 %.0f MB (cap %.0f MB)\n", nMov, M, repMB, usage[0], usage[1], capMB);
+        }
         nd[0].own.clear();
         for (const DrawItem& d : allDraws) { if (matNode[d.material] == 0) nd[0].own.push_back(d); else nd[1].own.push_back(d); }
         // release the textures of node 1's materials from node 0
         std::vector<char> keep0 = maskSet;
         for (size_t m = 0; m < sc.mats.size(); ++m)
-            if (matNode[m] == 0) for (int k = 0; k < 4; ++k) if (sc.mats[m].tex[k] >= 0) keep0[sc.mats[m].tex[k]] = 1;
+            if (matNode[m] == 0 || movable[m]) for (int k = 0; k < 4; ++k) if (sc.mats[m].tex[k] >= 0) keep0[sc.mats[m].tex[k]] = 1;
         for (size_t i : todo) {
             if (keep0[i] || !n0.have[i]) continue;
             UINT64 bytes = 0;
@@ -1386,7 +1425,7 @@ int run(int argc, char** argv) {
     for (UINT i = 0; i < nNodes; ++i) {
         std::vector<char> set = maskSet;
         for (size_t m = 0; m < sc.mats.size(); ++m)
-            if (single || matNode[m] == static_cast<int>(i))
+            if (single || matNode[m] == static_cast<int>(i) || movable[m])
                 for (int k = 0; k < 4; ++k) if (sc.mats[m].tex[k] >= 0) set[sc.mats[m].tex[k]] = 1;
         if (!ensureTextures(nd[i], set, imgs, sc)) return 1;
     }
@@ -1394,11 +1433,29 @@ int run(int argc, char** argv) {
         UINT64 maskBytes = 0;
         for (size_t i = 0; i < maskSet.size(); ++i) if (maskSet[i] && imgs[i].ok) { for (size_t m = 0; m < imgs[i].mw.size(); ++m) maskBytes += static_cast<UINT64>(imgs[i].mw[m]) * imgs[i].mh[m] * 4; }
         rep("[textures] uploaded in %.2f s. Node 0 holds %.0f MB of textures%s", nowSec() - t0, nd[0].texBytes / 1048576.0, single ? "\n" : "");
-        if (!single) rep(", node 1 holds %.0f MB (together %.0f MB; the alpha-mask base textures, %.0f MB, are on both nodes for the shadow pass). One card would need %.0f MB for the same set.\n",
-                         nd[1].texBytes / 1048576.0, (nd[0].texBytes + nd[1].texBytes) / 1048576.0, maskBytes / 1048576.0, (nd[0].texBytes + nd[1].texBytes - maskBytes) / 1048576.0);
+        if (!single) {
+            std::vector<char> refd(sc.imgPath.size(), 0);
+            for (const auto& mi : sc.mats) for (int k = 0; k < 4; ++k) if (mi.tex[k] >= 0) refd[mi.tex[k]] = 1;
+            UINT64 uniqueBytes = 0;
+            for (size_t i = 0; i < refd.size(); ++i) if (refd[i]) for (size_t l = 0; l < imgs[i].mw.size(); ++l) uniqueBytes += static_cast<UINT64>(imgs[i].mw[l]) * imgs[i].mh[l] * 4;
+            rep(", node 1 holds %.0f MB (together %.0f MB, which includes %.0f MB of textures that exist on both nodes: the alpha-mask base textures and the replicas for dynamic balancing). One card would need %.0f MB for the same set.\n",
+                nd[1].texBytes / 1048576.0, (nd[0].texBytes + nd[1].texBytes) / 1048576.0, (nd[0].texBytes + nd[1].texBytes - uniqueBytes) / 1048576.0, uniqueBytes / 1048576.0);
+            (void)maskBytes;
+        }
     }
     for (auto& im : imgs) { im.mips.clear(); im.mips.shrink_to_fit(); }
     rep("[draws] node 0 shades %zu draw items, node 1 shades %zu draw items; shadow passes render all %zu on each node\n", nd[0].own.size(), nd[1].own.size(), allDraws.size());
+    const double extra0Dyn = 0.25;   // node 0 also pays for the merge and the copy to the swap chain
+    long long dynRebalances = 0, dynMoved = 0;
+    if (dynamic) {
+        for (UINT i = 0; i < nNodes; ++i) {
+            D3D12_QUERY_HEAP_DESC qhd{};
+            qhd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; qhd.Count = kGQ * kFrames; qhd.NodeMask = nd[i].mask;
+            if (FAILED(g_dev->CreateQueryHeap(&qhd, __uuidof(ID3D12QueryHeap), reinterpret_cast<void**>(&nd[i].gq)))) { std::printf("material timestamp heap failed\n"); return 1; }
+            nd[i].gqbuf = makeSysBuffer(D3D12_HEAP_TYPE_READBACK, nd[i].mask, static_cast<UINT64>(kGQ) * kFrames * 8, D3D12_RESOURCE_STATE_COPY_DEST);
+            if (!nd[i].gqbuf) { std::printf("material timestamp readback failed\n"); return 1; }
+        }
+    }
 
     // ---- window + swap chain (node 0) ----
     WNDCLASSEXW wc{};
@@ -1473,7 +1530,8 @@ int run(int argc, char** argv) {
     // ---- frame loop ----
     struct SlotInfo { int view = -1; int frame = -1; };
     SlotInfo slotInfo[kFrames];
-    const int shotWarm = 30, shotFrames = shotFramesArg;
+    const int shotWarm = 30, shotFrames = (fly && !framesGiven) ? 900 : shotFramesArg;
+    const int nViews = fly ? 1 : 3;
     const UINT tilesX = (g_w + 15) / 16;
     int viewNo = 0, viewFrame = 0;
     UINT64 frameNo = 0;
@@ -1494,7 +1552,20 @@ int run(int argc, char** argv) {
         const float dt = static_cast<float>(std::min(0.1, t - lastT));
         lastT = t;
         if (!shot.empty()) {
-            g_eye = views[viewNo].eye; g_yaw = views[viewNo].yaw; g_pitch = views[viewNo].pitch;
+            if (fly) {
+                const float tt = static_cast<float>(viewFrame) / 300.0f;   // 300 frames per segment between two views
+                const int i0 = static_cast<int>(tt) % 3, i1 = (i0 + 1) % 3;
+                float u = tt - std::floor(tt);
+                u = u * u * (3.0f - 2.0f * u);
+                g_eye = views[i0].eye + (views[i1].eye - views[i0].eye) * u;
+                float dy = views[i1].yaw - views[i0].yaw;
+                while (dy > 3.1415926f) dy -= 6.2831853f;
+                while (dy < -3.1415926f) dy += 6.2831853f;
+                g_yaw = views[i0].yaw + dy * u;
+                g_pitch = views[i0].pitch + (views[i1].pitch - views[i0].pitch) * u;
+            } else {
+                g_eye = views[viewNo].eye; g_yaw = views[viewNo].yaw; g_pitch = views[viewNo].pitch;
+            }
         } else if (GetForegroundWindow() == hwnd) {
             const V3 f = forwardDir();
             const V3 r = norm(cross(f, {0, 1, 0}));
@@ -1531,6 +1602,59 @@ int run(int argc, char** argv) {
             }
         }
         slotInfo[s] = {shot.empty() ? 0 : viewNo, viewFrame};
+
+        if (dynamic) {
+            // 1. timing of every material, measured on the GPU by the node that drew it three frames ago -> running estimate
+            for (UINT i = 0; i < nNodes; ++i) {
+                Node& nn = nd[i];
+                if (!nn.slotValid[s]) continue;
+                nn.slotValid[s] = false;
+                const size_t cnt = nn.slotMats[s].size();
+                UINT64* ts = nullptr;
+                D3D12_RANGE rr{static_cast<SIZE_T>(s) * kGQ * 8, (static_cast<SIZE_T>(s) * kGQ + cnt + 1) * 8};
+                if (FAILED(nn.gqbuf->Map(0, &rr, reinterpret_cast<void**>(&ts)))) continue;
+                const UINT64* q = ts + static_cast<size_t>(s) * kGQ;
+                for (size_t g = 0; g < cnt; ++g) {
+                    const double ms = static_cast<double>(q[g + 1] - q[g]) * 1000.0 / static_cast<double>(nn.tsFreq);
+                    double& e = estMs[nn.slotMats[s][g]];
+                    e = 0.5 * e + 0.5 * ms;
+                }
+                nn.gqbuf->Unmap(0, nullptr);
+            }
+            // 2. move materials (only those with textures on both nodes) when that lowers the predicted time of the slower node by more than 0.15 ms
+            const size_t Mn = sc.mats.size();
+            auto costOf = [&](const std::vector<int>& as) {
+                double c0 = extra0Dyn, c1 = 0;
+                for (size_t m = 0; m < Mn; ++m) (as[m] == 0 ? c0 : c1) += estMs[m];
+                return std::max(c0, c1);
+            };
+            std::vector<int> as = matNode;
+            const double cur = costOf(as);
+            double best = cur;
+            for (bool improved = true; improved;) {
+                improved = false;
+                for (size_t m = 0; m < Mn; ++m) {
+                    if (!movable[m]) continue;
+                    as[m] ^= 1;
+                    const double f = costOf(as);
+                    if (f + 1e-9 < best) { best = f; improved = true; } else as[m] ^= 1;
+                }
+                for (size_t a = 0; a < Mn; ++a)
+                    for (size_t b = a + 1; b < Mn; ++b) {
+                        if (!movable[a] || !movable[b] || as[a] == as[b]) continue;
+                        std::swap(as[a], as[b]);
+                        const double f = costOf(as);
+                        if (f + 1e-9 < best) { best = f; improved = true; } else std::swap(as[a], as[b]);
+                    }
+            }
+            if (best + 0.15 < cur) {
+                for (size_t m = 0; m < Mn; ++m) if (as[m] != matNode[m]) ++dynMoved;
+                ++dynRebalances;
+                matNode = as;
+                nd[0].own.clear(); nd[1].own.clear();
+                for (const DrawItem& d : allDraws) nd[matNode[d.material]].own.push_back(d);
+            }
+        }
 
         const FrameData fd = makeFrame(S, g_eye, g_yaw, g_pitch, sizeXZ, nLights);
         const F4 view = fd.view, proj = fd.proj, vp = fd.vp;
@@ -1675,7 +1799,7 @@ int run(int argc, char** argv) {
                 ++viewNo;
                 viewFrame = 0;
                 for (UINT i = 0; i < kFrames; ++i) slotInfo[i] = {-1, -1};
-                if (viewNo >= 3) {
+                if (viewNo >= nViews) {
                     double totFps = 0;
                     (void)totFps;
                     for (int v = 0; v < 3; ++v) {
@@ -1686,9 +1810,10 @@ int run(int argc, char** argv) {
                             rep("[gpu ms] view %d node 1: shadow %.2f | pre-pass %.2f | culling %.2f | main %.2f | pack %.2f\n", v + 1,
                                 stg[1][v][0] / stgN[v], stg[1][v][1] / stgN[v], stg[1][v][2] / stgN[v], stg[1][v][3] / stgN[v], stg[1][v][4] / stgN[v]);
                     }
-                    const int frames = 3 * (shotFrames + 1);
+                    const int frames = nViews * (shotFrames + 1);
                     rep("[bench] average over 3 views: %.1f FPS (%.2f ms/frame), %ux%u, %u lights, %s\n", frames / shotSecsSum, shotSecsSum * 1000.0 / frames, g_w, g_h, nLights,
-                        single ? "ONE card" : "TWO nodes");
+                        single ? "ONE card" : (dynamic ? "TWO nodes, DYNAMIC balance" : "TWO nodes, static split"));
+                    if (dynamic) rep("[dynamic] %lld rebalances in %d frames, %.2f materials moved per rebalance on average\n", dynRebalances, frames, dynRebalances ? static_cast<double>(dynMoved) / dynRebalances : 0.0);
                     done = true;
                 }
             }

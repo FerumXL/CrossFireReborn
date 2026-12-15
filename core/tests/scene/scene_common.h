@@ -320,6 +320,7 @@ void decodeImage(const std::string& path, ImgData& d) {
 // Memory stress test: a size x size RGBA8 image with a full mip chain made from the base level of `src` (bilinear upscale plus a small
 // deterministic per-pixel pattern, so every copy is unique). It is synthetic: it exercises texture MEMORY and bandwidth, not image quality.
 void makeStressImage(const ImgData& src, int size, uint32_t seed, ImgData& d) {
+    d.mips.clear(); d.mw.clear(); d.mh.clear();
     d.w = d.h = size;
     const int sw = src.mw[0], sh = src.mh[0];
     const std::vector<unsigned char>& sp = src.mips[0];
