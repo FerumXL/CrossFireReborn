@@ -28,6 +28,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <tuple>
+#include <iterator>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -259,6 +261,24 @@ std::unordered_set<uintptr_t> g_wCur, g_tCur, g_wPrev;
 uint64_t g_depSumWT = 0, g_depSumWW = 0, g_depSumW = 0, g_depCntWT = 0, g_depFrames = 0, g_depMaxWT = 0;
 uint64_t g_resBytesLookup(uintptr_t r);
 
+// Frame trace (marker file cfr_dx12_trace.txt); implementation in Dx12TraceImpl.inc
+volatile LONG g_trOn = 0, g_trFrameActive = 0;
+void trRegister(void* res, const D3D12_HEAP_PROPERTIES* hp, const D3D12_RESOURCE_DESC* d, int kind, void* heap);
+void trHeap(void* heap, const D3D12_HEAP_DESC* d);
+void trQueueType(void* q, int type);
+void trOnPresent();
+void trDraw(void* l, bool indexed, uint32_t count, uint32_t inst);
+void trDisp(void* l, uint32_t x, uint32_t y, uint32_t z);
+void trInd(void* l, void* sig, uint32_t maxCount, bool withCount);
+void trCopyBuf(void* l, void* dst, void* src, uint64_t n);
+void trCopyOther(void* l, void* dst, void* src, bool tex);
+void trBarrier(void* l, UINT n, const void* b);
+void trRts(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rtv, BOOL single, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv);
+void trBegin(void* l, const std::string& name);
+void trExec(void* q, UINT n);
+void trWriteReport();
+extern volatile LONG g_trState;
+
 void onPresent(IDXGISwapChain* sc) {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
@@ -297,6 +317,7 @@ void onPresent(IDXGISwapChain* sc) {
     g_lastQpc = now.QuadPart;
     g_lastPresentTick = static_cast<LONGLONG>(GetTickCount64());
     LeaveCriticalSection(&g_statCs);
+    if (g_trOn) trOnPresent();
     if (g_regInit) {
         EnterCriticalSection(&g_regCs);
         {
@@ -468,6 +489,7 @@ HRESULT STDMETHODCALLTYPE hookCommitted(ID3D12Device* dev, const D3D12_HEAP_PROP
     HRESULT hr = g_origCommitted(dev, hp, hf, d, st, cv, iid, out);
     if (SUCCEEDED(hr)) {
         countResource(hp, d);
+        if (g_trOn && out && *out && d) trRegister(*out, hp, d, 0, nullptr);
         if (out && *out && d && (!hp || hp->Type == D3D12_HEAP_TYPE_DEFAULT)) {
             registerResource(*out, d);
             if (isHotResource(d)) raisePriority(dev, *out, estimateBytes(*d));
@@ -480,6 +502,7 @@ HRESULT STDMETHODCALLTYPE hookHeap(ID3D12Device* dev, const D3D12_HEAP_DESC* d, 
     HRESULT hr = g_origHeap(dev, d, iid, out);
     if (SUCCEEDED(hr) && d && out && *out && d->Properties.Type == D3D12_HEAP_TYPE_DEFAULT && ((d->Flags & D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES) == D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES))
         raisePriority(dev, *out, d->SizeInBytes);
+    if (g_trOn && SUCCEEDED(hr) && d && out && *out) trHeap(*out, d);
     if (SUCCEEDED(hr) && d) {
         InterlockedIncrement64(&g_heapCount);
         if (d->Properties.Type == D3D12_HEAP_TYPE_UPLOAD) InterlockedAdd64(&g_uploadBytes, static_cast<LONG64>(d->SizeInBytes));
@@ -495,6 +518,7 @@ HRESULT STDMETHODCALLTYPE hookPlaced(ID3D12Device* dev, ID3D12Heap* h, UINT64 of
     if (SUCCEEDED(hr)) {
         InterlockedIncrement64(&g_placedCount);
         if (out && *out && d) registerResource(*out, d);
+        if (g_trOn && out && *out && d) trRegister(*out, nullptr, d, 1, h);
     }
     return hr;
 }
@@ -503,6 +527,7 @@ HRESULT STDMETHODCALLTYPE hookReserved(ID3D12Device* dev, const D3D12_RESOURCE_D
                                        const D3D12_CLEAR_VALUE* cv, REFIID iid, void** out) {
     HRESULT hr = g_origReserved(dev, d, st, cv, iid, out);
     if (SUCCEEDED(hr)) InterlockedIncrement64(&g_reservedCount);
+    if (g_trOn && SUCCEEDED(hr) && out && *out && d) trRegister(*out, nullptr, d, 2, nullptr);
     return hr;
 }
 
@@ -512,6 +537,7 @@ HRESULT STDMETHODCALLTYPE hookQueue(ID3D12Device* dev, const D3D12_COMMAND_QUEUE
     HRESULT hr = g_origQueue(dev, d, iid, out);
     if (SUCCEEDED(hr) && d) {
         if (out && *out) regQueue(static_cast<ID3D12CommandQueue*>(*out), d->Type);
+        if (g_trOn && out && *out) trQueueType(*out, static_cast<int>(d->Type));
         if (d->Type == D3D12_COMMAND_LIST_TYPE_DIRECT) InterlockedIncrement64(&g_queueDirect);
         else if (d->Type == D3D12_COMMAND_LIST_TYPE_COMPUTE) InterlockedIncrement64(&g_queueCompute);
         else if (d->Type == D3D12_COMMAND_LIST_TYPE_COPY) InterlockedIncrement64(&g_queueCopy);
@@ -729,6 +755,7 @@ void timingLog() {
 void STDMETHODCALLTYPE hookExec(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* lists) {
     InterlockedIncrement64(&g_execCalls);
     InterlockedAdd64(&g_execLists, static_cast<LONG64>(n));
+    if (g_trFrameActive) trExec(q, n);
     Stamper* st = nullptr;
     if (g_timingOn) {
         for (int i = 0; i < kMaxQ; ++i) if (g_st[i] && g_st[i]->q == q && g_st[i]->ready) { st = g_st[i]; break; }
@@ -839,32 +866,38 @@ void* g_orig[80] = {};
 void STDMETHODCALLTYPE hookDraw(void* l, UINT a, UINT b, UINT c, UINT d) {
     InterlockedIncrement64(&g_cDraw);
     lsNote(l, LS_DRAW);
+    if (g_trFrameActive) trDraw(l, false, a, b);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, UINT, UINT, UINT)>(g_orig[12])(l, a, b, c, d);
 }
 void STDMETHODCALLTYPE hookDrawIdx(void* l, UINT a, UINT b, UINT c, INT d, UINT e) {
     InterlockedIncrement64(&g_cDrawIdx);
     lsNote(l, LS_DRAW);
+    if (g_trFrameActive) trDraw(l, true, a, b);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, UINT, UINT, INT, UINT)>(g_orig[13])(l, a, b, c, d, e);
 }
 void STDMETHODCALLTYPE hookDispatch(void* l, UINT x, UINT y, UINT z) {
     InterlockedIncrement64(&g_cDispatch);
     lsNote(l, LS_DISP);
+    if (g_trFrameActive) trDisp(l, x, y, z);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, UINT, UINT)>(g_orig[14])(l, x, y, z);
 }
 void STDMETHODCALLTYPE hookCopyBuf(void* l, void* dst, UINT64 dOff, void* src, UINT64 sOff, UINT64 n) {
     InterlockedIncrement64(&g_cCopyBuf);
     lsNote(l, LS_COPY);
     InterlockedAdd64(&g_copyBufBytes, static_cast<LONG64>(n));
+    if (g_trFrameActive) trCopyBuf(l, dst, src, n);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, void*, UINT64, void*, UINT64, UINT64)>(g_orig[15])(l, dst, dOff, src, sOff, n);
 }
 void STDMETHODCALLTYPE hookCopyTex(void* l, const void* dst, UINT x, UINT y, UINT z, const void* src, const void* box) {
     InterlockedIncrement64(&g_cCopyTex);
     lsNote(l, LS_COPY);
+    if (g_trFrameActive) trCopyOther(l, dst ? static_cast<const D3D12_TEXTURE_COPY_LOCATION*>(dst)->pResource : nullptr, src ? static_cast<const D3D12_TEXTURE_COPY_LOCATION*>(src)->pResource : nullptr, true);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, const void*, UINT, UINT, UINT, const void*, const void*)>(g_orig[16])(l, dst, x, y, z, src, box);
 }
 void STDMETHODCALLTYPE hookCopyRes(void* l, void* dst, void* src) {
     InterlockedIncrement64(&g_cCopyRes);
     lsNote(l, LS_COPY);
+    if (g_trFrameActive) trCopyOther(l, dst, src, false);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, void*, void*)>(g_orig[17])(l, dst, src);
 }
 uint64_t g_resBytesLookup(uintptr_t r) {
@@ -874,6 +907,7 @@ uint64_t g_resBytesLookup(uintptr_t r) {
 void STDMETHODCALLTYPE hookBarrier(void* l, UINT n, const void* b) {
     InterlockedIncrement64(&g_cBarrierCalls);
     InterlockedAdd64(&g_cBarriers, n);
+    if (g_trFrameActive) trBarrier(l, n, b);
     if (g_regInit && b && n && n < 4096) {
         const D3D12_RESOURCE_BARRIER* bb = static_cast<const D3D12_RESOURCE_BARRIER*>(b);
         const D3D12_RESOURCE_STATES kWrite = static_cast<D3D12_RESOURCE_STATES>(D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_UNORDERED_ACCESS |
@@ -904,6 +938,7 @@ void STDMETHODCALLTYPE hookSetHeaps(void* l, UINT n, void* const* h) {
 }
 void STDMETHODCALLTYPE hookSetRts(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rtv, BOOL single, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
     InterlockedIncrement64(&g_cRtSet);
+    if (g_trFrameActive) trRts(l, n, rtv, single, dsv);
     EnterCriticalSection(&g_regCs);
     auto note = [&](uintptr_t handle) {
         auto v = g_viewToResource.find(handle);
@@ -929,6 +964,7 @@ void STDMETHODCALLTYPE hookSetRts(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HA
 void STDMETHODCALLTYPE hookExecIndirect(void* l, void* sig, UINT max, void* args, UINT64 off, void* cnt, UINT64 cOff) {
     InterlockedIncrement64(&g_cExecIndirect);
     lsNote(l, LS_IND);
+    if (g_trFrameActive) trInd(l, sig, max, cnt != nullptr);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, void*, UINT, void*, UINT64, void*, UINT64)>(g_orig[59])(l, sig, max, args, off, cnt, cOff);
 }
 void STDMETHODCALLTYPE hookBuildAS(void* l, const void* desc, UINT n, const void* post) {
@@ -1058,8 +1094,11 @@ void STDMETHODCALLTYPE hookSetMarker(void* l, UINT meta, const void* data, UINT 
 }
 void STDMETHODCALLTYPE hookBeginEvent(void* l, UINT meta, const void* data, UINT size) {
     noteEvent(meta, data, size);
+    if (g_trFrameActive) trBegin(l, extractEventName(meta, data, size));
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, const void*, UINT)>(g_orig[57])(l, meta, data, size);
 }
+
+#include "Dx12TraceImpl.inc"
 
 void patchCommandList(ID3D12Device* dev) {
     if (!g_evInit) { InitializeCriticalSection(&g_evCs); g_evInit = true; }
@@ -1123,6 +1162,7 @@ void noteHeapDesc(const D3D12_HEAP_DESC* d) {
 }
 void noteCommitted(ID3D12Device* dev, const D3D12_HEAP_PROPERTIES* hp, const D3D12_RESOURCE_DESC* d, void** out) {
     countResource(hp, d);
+    if (g_trOn && out && *out && d) trRegister(*out, hp, d, 0, nullptr);
     if (out && *out && d && (!hp || hp->Type == D3D12_HEAP_TYPE_DEFAULT)) {
         registerResource(*out, d);
         if (isHotResource(d)) raisePriority(dev, *out, estimateBytes(*d));
@@ -1145,6 +1185,7 @@ HRESULT STDMETHODCALLTYPE hookHeap1(ID3D12Device* dev, const D3D12_HEAP_DESC* d,
     if (SUCCEEDED(hr)) {
         InterlockedIncrement64(&g_newApiCalls);
         noteHeapDesc(d);
+        if (g_trOn && d && out && *out) trHeap(*out, d);
         if (d && out && *out && d->Properties.Type == D3D12_HEAP_TYPE_DEFAULT && ((d->Flags & D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES) == D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES))
             raisePriority(dev, *out, d->SizeInBytes);
     }
@@ -1157,6 +1198,7 @@ HRESULT STDMETHODCALLTYPE hookPlaced1(ID3D12Device* dev, ID3D12Heap* h, UINT64 o
         InterlockedIncrement64(&g_newApiCalls);
         InterlockedIncrement64(&g_placedCount);
         if (out && *out && d) registerResource(*out, d);
+        if (g_trOn && out && *out && d) trRegister(*out, nullptr, d, 1, h);
     }
     return hr;
 }
@@ -1173,6 +1215,7 @@ HRESULT STDMETHODCALLTYPE hookPlaced2(ID3D12Device* dev, ID3D12Heap* h, UINT64 o
         InterlockedIncrement64(&g_newApiCalls);
         InterlockedIncrement64(&g_placedCount);
         if (out && *out && d) registerResource(*out, d);
+        if (g_trOn && out && *out && d) trRegister(*out, nullptr, d, 1, h);
     }
     return hr;
 }
@@ -1226,6 +1269,7 @@ void patchDeviceAndQueue(ID3D12Device* dev, ID3D12CommandQueue* queue) {
     regInit();
     patchNewDeviceApis(dev);
     patchCommandList(dev);
+    if (g_trOn) trPatch(dev, queue);
     void** qv = *reinterpret_cast<void***>(queue);
     if (patchSlot(&qv[10], reinterpret_cast<void*>(&hookExec), &o)) { g_origExec = reinterpret_cast<ExecFn>(o); ok++; }
     InterlockedExchange64(&g_resourceHooksOn, ok);
@@ -1432,6 +1476,24 @@ DWORD WINAPI reporterThread(LPVOID) {
             logf("GPU timing per batch ENABLED (cfr_dx12_timing.txt)");
         }
     }
+    {
+        std::wstring dir = exePath();
+        size_t sl = dir.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) dir.resize(sl + 1);
+        const std::wstring marker = dir + L"cfr_dx12_trace.txt";
+        if (GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            char txt[32] = {};
+            HANDLE mh = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (mh != INVALID_HANDLE_VALUE) { DWORD got = 0; ReadFile(mh, txt, sizeof(txt) - 1, &got, nullptr); CloseHandle(mh); }
+            const int waitFrames = atoi(txt);
+            if (waitFrames >= 60 && waitFrames <= 100000) g_trAfter = waitFrames;
+            InitializeCriticalSection(&g_trCs);
+            g_trNames.push_back("(no marker)");
+            g_trNameId["(no marker)"] = 0;
+            InterlockedExchange(&g_trOn, 1);
+            logf("frame trace ENABLED (cfr_dx12_trace.txt): one frame after %lld presented frames -> dx12_trace.txt", static_cast<long long>(g_trAfter));
+        }
+    }
     AddVectoredExceptionHandler(1, cfrVeh);
     bool installed = false;
     for (int attempt = 1; attempt <= 6 && !g_stop && !installed; ++attempt) {
@@ -1461,6 +1523,7 @@ DWORD WINAPI reporterThread(LPVOID) {
         Sleep(500);
         tick += 500;
         timingPoll();
+        if (g_trState == 2) trWriteReport();
         Snapshot s = takeSnapshot();
 
         if (InterlockedExchange(&g_deviceInfoDirty, 0)) {

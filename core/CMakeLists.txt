@@ -176,6 +176,12 @@ add_executable(CrossFireDx12HookTests
 target_link_libraries(CrossFireDx12HookTests PRIVATE d3d12 dxgi user32)
 add_dependencies(CrossFireDx12HookTests CrossFireDx12Hook)
 
+add_executable(CrossFireDx12TraceTest
+    tests/dx12_trace_test.cpp
+)
+target_link_libraries(CrossFireDx12TraceTest PRIVATE d3d12 dxgi user32)
+add_dependencies(CrossFireDx12TraceTest CrossFireDx12Hook)
+
 add_executable(CrossFireLinkProbe
     tests/link_probe.cpp
 )
@@ -268,6 +274,7 @@ if(MINGW)
     target_link_options(CrossFireDx12SplitTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12Hook PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12HookTests PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12TraceTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireVulkanLayer PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
     target_link_options(CrossFireCore PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireCoreTests PRIVATE -static -static-libgcc -static-libstdc++)
