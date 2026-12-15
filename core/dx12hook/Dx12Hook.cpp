@@ -277,6 +277,7 @@ void trRts(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rtv, BOOL single,
 void trBegin(void* l, const std::string& name);
 void trExec(void* q, UINT n);
 void trWriteReport();
+void trDescHeap(ID3D12Device* dev, const D3D12_DESCRIPTOR_HEAP_DESC* desc, void* heap);
 extern volatile LONG g_trState;
 
 void onPresent(IDXGISwapChain* sc) {
@@ -839,6 +840,7 @@ void STDMETHODCALLTYPE hookDsv(ID3D12Device* d, ID3D12Resource* r, const void* d
 }
 HRESULT STDMETHODCALLTYPE hookDescHeap(ID3D12Device* d, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID iid, void** out) {
     HRESULT hr = g_origDescHeap(d, desc, iid, out);
+    if (g_trOn && SUCCEEDED(hr) && desc && out && *out) trDescHeap(d, desc, *out);
     if (SUCCEEDED(hr) && desc) {
         InterlockedIncrement64(&g_cDescHeaps);
         switch (desc->Type) {
@@ -1488,6 +1490,7 @@ DWORD WINAPI reporterThread(LPVOID) {
             const int waitFrames = atoi(txt);
             if (waitFrames >= 60 && waitFrames <= 100000) g_trAfter = waitFrames;
             InitializeCriticalSection(&g_trCs);
+            InitializeCriticalSection(&g_trDescCs);
             g_trNames.push_back("(no marker)");
             g_trNameId["(no marker)"] = 0;
             InterlockedExchange(&g_trOn, 1);

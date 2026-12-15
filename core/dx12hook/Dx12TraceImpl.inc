@@ -18,6 +18,10 @@ struct TrRes {
     uint8_t heap = 3;   // 0 default, 1 upload, 2 readback, 3 custom/unknown, 4 reserved (virtual)
     uint8_t dim = 0;    // 1 buffer, 2 tex1d, 3 tex2d, 4 tex3d
 };
+struct TrDesc { uintptr_t res; uint8_t kind; };   // kind 0 empty, 1 SRV, 2 UAV, 3 CBV (res = buffer), 4 sampler
+struct TrHeapRec { uint64_t cpu = 0, gpu = 0; uint32_t count = 0, inc = 0; uint8_t type = 0; bool sv = false; std::vector<TrDesc> d; };
+struct TrParamInfo { uint8_t type = 0; std::vector<std::pair<uint32_t, uint8_t>> ranges; std::string text; };   // type 0 table, 1 constants, 2 CBV, 3 SRV, 4 UAV
+struct TrParamStat { uint64_t sets = 0, populated = 0, tex = 0, buf = 0, texBytes = 0; };
 struct TrSig { std::string text; bool hasAddr = false; uint32_t index = 0; };
 struct TrEv { uint8_t t; uint32_t a, b, c; uint64_t n; };
 struct TrLs {
@@ -25,6 +29,8 @@ struct TrLs {
     uint32_t path = 0, vw = 0, vh = 0, rw = 0, rh = 0, nrt = 0, dsv = 0;
     std::vector<TrEv> ev;
     uint64_t draws = 0, disp = 0, ind = 0;
+    uintptr_t rs[2] = {0, 0};          // current root signature (graphics, compute)
+    uint64_t tbl[2][64] = {};          // GPU handle of the descriptor table set for each root parameter
 };
 struct TrDone { uintptr_t list; uint64_t draws, disp, ind; std::vector<TrEv> ev; };
 struct TrDraw { uint64_t calls = 0, idx = 0, vtx = 0, inst = 0; };
@@ -71,6 +77,19 @@ std::map<std::pair<uintptr_t, int>, uint64_t> g_fRootUse;         // (root signa
 std::map<uintptr_t, TrQ> g_fQ;
 std::unordered_map<uintptr_t, uint8_t> g_fTouch;                   // resource -> access mask
 TrCnt g_c;
+
+// descriptor tracking (the descriptor lock g_trDescCs is never held while taking g_trCs; the report takes g_trCs first, then g_trDescCs)
+CRITICAL_SECTION g_trDescCs;
+std::vector<TrHeapRec*> g_trHeaps;
+std::map<uint64_t, int> g_trHeapCpu, g_trHeapGpu;
+uint32_t g_trInc[4] = {0, 0, 0, 0};
+uint64_t g_trDescMiss = 0, g_trDescWrites = 0, g_trDescCopied = 0;
+std::unordered_map<uintptr_t, std::vector<TrParamInfo>> g_trRootInfo;
+std::unordered_set<uintptr_t> g_fDirect;                          // resources reached through the bounded part of descriptor tables this frame
+std::map<std::pair<int, uint32_t>, uint64_t> g_fBind;             // (heap, start index) -> times an unbounded (bindless) table started there
+std::map<std::pair<uintptr_t, uint32_t>, TrParamStat> g_fParam;   // (root signature, parameter)
+std::vector<uint32_t> g_fDrawTexCount, g_fDrawTexKB, g_fDrawBufCount;
+uint64_t g_fDrawSeq = 0, g_fDrawSampled = 0, g_fDrawNoTex = 0;
 
 struct TrLock {
     TrLock() { EnterCriticalSection(&g_trCs); }
@@ -206,6 +225,7 @@ void trRoot(void* rs, const void* blob, SIZE_T len) {
         if (HMODULE m = GetModuleHandleW(L"d3d12.dll")) fn = reinterpret_cast<DeserFn>(GetProcAddress(m, "D3D12CreateRootSignatureDeserializer"));
     }
     std::string t;
+    std::vector<TrParamInfo> info;
     ID3D12RootSignatureDeserializer* des = nullptr;
     if (fn && SUCCEEDED(fn(blob, len, __uuidof(ID3D12RootSignatureDeserializer), reinterpret_cast<void**>(&des))) && des) {
         const D3D12_ROOT_SIGNATURE_DESC* rd = des->GetRootSignatureDesc();
@@ -214,29 +234,35 @@ void trRoot(void* rs, const void* blob, SIZE_T len) {
             snprintf(b, sizeof(b), "%u params:", rd->NumParameters);
             t = b;
             int unbounded = 0;
-            for (UINT i = 0; i < rd->NumParameters && t.size() < 560; ++i) {
+            for (UINT i = 0; i < rd->NumParameters; ++i) {
                 const D3D12_ROOT_PARAMETER& p = rd->pParameters[i];
+                TrParamInfo pi;
                 switch (p.ParameterType) {
                     case D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE: {
-                        t += " T[";
+                        pi.type = 0;
+                        pi.text = "T[";
                         for (UINT j = 0; j < p.DescriptorTable.NumDescriptorRanges; ++j) {
                             const D3D12_DESCRIPTOR_RANGE& r = p.DescriptorTable.pDescriptorRanges[j];
-                            const char c = r.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SRV ? 'S' : r.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV ? 'U' : r.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_CBV ? 'C' : 'M';
+                            const uint8_t rt = r.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SRV ? 0 : r.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV ? 1 : r.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_CBV ? 2 : 3;
+                            const char c = "SUCM"[rt];
                             if (r.NumDescriptors == 0xFFFFFFFFu || r.NumDescriptors >= 1000) ++unbounded;
                             if (r.NumDescriptors == 0xFFFFFFFFu) snprintf(b, sizeof(b), "%s%c*", j ? "," : "", c);
                             else snprintf(b, sizeof(b), "%s%c%u", j ? "," : "", c, r.NumDescriptors);
-                            t += b;
-                            if (r.RegisterSpace) { snprintf(b, sizeof(b), "@%u", r.RegisterSpace); t += b; }
+                            pi.text += b;
+                            if (r.RegisterSpace) { snprintf(b, sizeof(b), "@%u", r.RegisterSpace); pi.text += b; }
+                            pi.ranges.emplace_back(r.NumDescriptors, rt);
                         }
-                        t += "]";
+                        pi.text += "]";
                         break;
                     }
-                    case D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS: snprintf(b, sizeof(b), " K%u", p.Constants.Num32BitValues); t += b; break;
-                    case D3D12_ROOT_PARAMETER_TYPE_CBV: t += " cbv"; break;
-                    case D3D12_ROOT_PARAMETER_TYPE_SRV: t += " srv"; break;
-                    case D3D12_ROOT_PARAMETER_TYPE_UAV: t += " uav"; break;
-                    default: t += " ?"; break;
+                    case D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS: pi.type = 1; snprintf(b, sizeof(b), "K%u", p.Constants.Num32BitValues); pi.text = b; break;
+                    case D3D12_ROOT_PARAMETER_TYPE_CBV: pi.type = 2; pi.text = "cbv"; break;
+                    case D3D12_ROOT_PARAMETER_TYPE_SRV: pi.type = 3; pi.text = "srv"; break;
+                    case D3D12_ROOT_PARAMETER_TYPE_UAV: pi.type = 4; pi.text = "uav"; break;
+                    default: pi.type = 5; pi.text = "?"; break;
                 }
+                if (t.size() < 560) { t += " "; t += pi.text; }
+                info.push_back(std::move(pi));
             }
             snprintf(b, sizeof(b), " | static samplers %u, flags 0x%X, big/unbounded ranges %d", rd->NumStaticSamplers, static_cast<unsigned>(rd->Flags), unbounded);
             t += b;
@@ -246,12 +272,165 @@ void trRoot(void* rs, const void* blob, SIZE_T len) {
     if (t.empty()) { char b[64]; snprintf(b, sizeof(b), "(not parsed, %llu bytes)", static_cast<unsigned long long>(len)); t = b; }
     TrLock lk;
     g_trRoots[reinterpret_cast<uintptr_t>(rs)] = t;
+    if (!info.empty()) g_trRootInfo[reinterpret_cast<uintptr_t>(rs)] = std::move(info);
+}
+
+// ---- descriptor heaps and descriptors ---------------------------------------------------------------------------------------
+TrHeapRec* trHeapFind(const std::map<uint64_t, int>& m, uint64_t p, bool gpu) {   // descriptor lock held
+    auto it = m.upper_bound(p);
+    if (it == m.begin()) return nullptr;
+    --it;
+    TrHeapRec* h = g_trHeaps[static_cast<size_t>(it->second)];
+    const uint64_t start = gpu ? h->gpu : h->cpu;
+    return p < start + static_cast<uint64_t>(h->count) * h->inc ? h : nullptr;
+}
+
+void trDescHeap(ID3D12Device* dev, const D3D12_DESCRIPTOR_HEAP_DESC* desc, void* heapPtr) {
+    if (!dev || !desc || !heapPtr) return;
+    const uint32_t type = static_cast<uint32_t>(desc->Type);
+    if (type > 3 || desc->NumDescriptors == 0 || desc->NumDescriptors > 4000000) return;
+    ID3D12DescriptorHeap* heap = static_cast<ID3D12DescriptorHeap*>(heapPtr);
+    TrHeapRec* r = new TrHeapRec;
+    r->type = static_cast<uint8_t>(type);
+    r->count = desc->NumDescriptors;
+    r->sv = (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0;
+    r->cpu = heap->GetCPUDescriptorHandleForHeapStart().ptr;
+    if (r->sv) r->gpu = heap->GetGPUDescriptorHandleForHeapStart().ptr;
+    EnterCriticalSection(&g_trDescCs);
+    if (!g_trInc[type]) g_trInc[type] = dev->GetDescriptorHandleIncrementSize(desc->Type);
+    r->inc = g_trInc[type];
+    if (!r->cpu || !r->inc) { LeaveCriticalSection(&g_trDescCs); delete r; return; }
+    r->d.assign(r->count, TrDesc{0, 0});
+    const int id = static_cast<int>(g_trHeaps.size());
+    g_trHeaps.push_back(r);
+    g_trHeapCpu[r->cpu] = id;
+    if (r->sv && r->gpu) g_trHeapGpu[r->gpu] = id;
+    LeaveCriticalSection(&g_trDescCs);
+}
+
+void trDescWrite(uint8_t kind, uintptr_t res, uint64_t cpuPtr) {
+    EnterCriticalSection(&g_trDescCs);
+    ++g_trDescWrites;
+    TrHeapRec* h = trHeapFind(g_trHeapCpu, cpuPtr, false);
+    if (h) h->d[static_cast<size_t>((cpuPtr - h->cpu) / h->inc)] = TrDesc{res, kind};
+    else ++g_trDescMiss;
+    LeaveCriticalSection(&g_trDescCs);
+}
+
+void trDescCopySimple(uint32_t n, uint64_t dst, uint64_t src) {
+    EnterCriticalSection(&g_trDescCs);
+    TrHeapRec* hd = trHeapFind(g_trHeapCpu, dst, false);
+    TrHeapRec* hs = trHeapFind(g_trHeapCpu, src, false);
+    if (hd && hs) {
+        const uint64_t i0 = (dst - hd->cpu) / hd->inc, j0 = (src - hs->cpu) / hs->inc;
+        for (uint32_t k = 0; k < n && i0 + k < hd->count && j0 + k < hs->count; ++k) hd->d[static_cast<size_t>(i0 + k)] = hs->d[static_cast<size_t>(j0 + k)];
+        g_trDescCopied += n;
+    } else {
+        ++g_trDescMiss;
+    }
+    LeaveCriticalSection(&g_trDescCs);
+}
+
+void trDescCopyRanges(UINT nd, const D3D12_CPU_DESCRIPTOR_HANDLE* ds, const UINT* dsz, UINT ns, const D3D12_CPU_DESCRIPTOR_HANDLE* ss, const UINT* ssz) {
+    if (!ds || !ss || nd > 4096 || ns > 4096) return;
+    EnterCriticalSection(&g_trDescCs);
+    UINT di = 0, si = 0, dOff = 0, sOff = 0;
+    int guard = 0;
+    while (di < nd && si < ns && ++guard < 20000) {
+        const UINT dn = dsz ? dsz[di] : 1, sn = ssz ? ssz[si] : 1;
+        if (dn == 0) { ++di; dOff = 0; continue; }
+        if (sn == 0) { ++si; sOff = 0; continue; }
+        const UINT m = std::min(dn - dOff, sn - sOff);
+        TrHeapRec* hd = trHeapFind(g_trHeapCpu, ds[di].ptr, false);
+        TrHeapRec* hs = trHeapFind(g_trHeapCpu, ss[si].ptr, false);
+        if (hd && hs) {
+            const uint64_t i0 = (ds[di].ptr - hd->cpu) / hd->inc + dOff, j0 = (ss[si].ptr - hs->cpu) / hs->inc + sOff;
+            for (UINT k = 0; k < m && i0 + k < hd->count && j0 + k < hs->count; ++k) hd->d[static_cast<size_t>(i0 + k)] = hs->d[static_cast<size_t>(j0 + k)];
+            g_trDescCopied += m;
+        } else {
+            ++g_trDescMiss;
+        }
+        dOff += m; sOff += m;
+        if (dOff >= dn) { ++di; dOff = 0; }
+        if (sOff >= sn) { ++si; sOff = 0; }
+    }
+    LeaveCriticalSection(&g_trDescCs);
+}
+
+// Reads n descriptors starting at a GPU descriptor handle of a shader-visible heap we know.
+bool trTableRead(uint64_t gp, uint32_t n, std::vector<TrDesc>& out, int& heapId, uint32_t& startIdx) {
+    bool ok = false;
+    EnterCriticalSection(&g_trDescCs);
+    auto it = g_trHeapGpu.upper_bound(gp);
+    if (it != g_trHeapGpu.begin()) {
+        --it;
+        TrHeapRec* h = g_trHeaps[static_cast<size_t>(it->second)];
+        if (gp < h->gpu + static_cast<uint64_t>(h->count) * h->inc) {
+            const uint64_t idx = (gp - h->gpu) / h->inc;
+            heapId = it->second;
+            startIdx = static_cast<uint32_t>(idx);
+            for (uint32_t k = 0; k < n && idx + k < h->count; ++k) out.push_back(h->d[static_cast<size_t>(idx + k)]);
+            ok = true;
+        }
+    }
+    LeaveCriticalSection(&g_trDescCs);
+    return ok;
+}
+
+// What a sampled draw can reach through the bounded part of its graphics descriptor tables.
+void trSampleDraw(void* l) {
+    uintptr_t rs = 0;
+    uint64_t tbl[64];
+    std::vector<TrParamInfo> info;
+    {
+        TrLock lk;
+        TrLs& s = g_trAct[l];
+        rs = s.rs[0];
+        std::memcpy(tbl, s.tbl[0], sizeof(tbl));
+        auto it = g_trRootInfo.find(rs);
+        if (!rs || it == g_trRootInfo.end()) return;
+        info = it->second;
+    }
+    std::vector<uintptr_t> res;
+    std::vector<TrDesc> ds;
+    for (size_t p = 0; p < info.size() && p < 64; ++p) {
+        if (info[p].type != 0 || !tbl[p]) continue;
+        uint32_t bounded = 0;
+        for (const auto& r : info[p].ranges) { if (r.first == 0xFFFFFFFFu) break; bounded += r.first; }
+        if (!bounded) continue;
+        if (bounded > 512) bounded = 512;
+        ds.clear();
+        int hid = -1; uint32_t st = 0;
+        if (!trTableRead(tbl[p], bounded, ds, hid, st)) continue;
+        for (const TrDesc& d : ds) if (d.res && d.kind >= 1 && d.kind <= 3) res.push_back(d.res);
+    }
+    std::sort(res.begin(), res.end());
+    res.erase(std::unique(res.begin(), res.end()), res.end());
+    TrLock lk;
+    uint64_t texBytes = 0;
+    uint32_t tex = 0, buf = 0;
+    for (uintptr_t r : res) {
+        auto it = g_trRes.find(r);
+        if (it == g_trRes.end()) continue;
+        const TrRes& x = it->second;
+        if (x.dim == 1) ++buf;
+        else if (!(x.flags & 3)) { ++tex; texBytes += x.bytes; }
+    }
+    ++g_fDrawSampled;
+    if (!tex) ++g_fDrawNoTex;
+    if (g_fDrawTexCount.size() < 4000) {
+        g_fDrawTexCount.push_back(tex);
+        g_fDrawTexKB.push_back(static_cast<uint32_t>(std::min<uint64_t>(texBytes >> 10, 0xFFFFFFFFull)));
+        g_fDrawBufCount.push_back(buf);
+    }
 }
 
 // ---- traced frame ------------------------------------------------------------------------------------------------------
 void trResetFrame() {   // lock held
     g_trAct.clear(); g_trDone.clear(); g_fDraw.clear(); g_fDisp.clear(); g_fInd.clear(); g_fPath.clear();
     g_fRootUse.clear(); g_fQ.clear(); g_fTouch.clear();
+    g_fDirect.clear(); g_fBind.clear(); g_fParam.clear(); g_fDrawTexCount.clear(); g_fDrawTexKB.clear(); g_fDrawBufCount.clear();
+    g_fDrawSeq = 0; g_fDrawSampled = 0; g_fDrawNoTex = 0;
     g_c = TrCnt();
 }
 
@@ -269,19 +448,24 @@ void trOnPresent() {
 }
 
 void trDraw(void* l, bool indexed, uint32_t count, uint32_t inst) {
-    TrLock lk;
-    TrLs& s = g_trAct[l];
-    ++g_c.draws;
-    if (indexed) { ++g_c.drawIdx; g_c.idxSum += static_cast<uint64_t>(count) * inst; } else g_c.vtxSum += static_cast<uint64_t>(count) * inst;
-    const auto key = std::make_tuple(s.path, s.vw, s.vh, s.rw, s.rh, s.nrt, s.dsv);
-    if (g_fDraw.size() < 40000 || g_fDraw.count(key)) {
-        TrDraw& d = g_fDraw[key];
-        ++d.calls; d.inst += inst;
-        if (indexed) d.idx += static_cast<uint64_t>(count) * inst; else d.vtx += static_cast<uint64_t>(count) * inst;
+    bool sample = false;
+    {
+        TrLock lk;
+        TrLs& s = g_trAct[l];
+        ++g_c.draws;
+        if (indexed) { ++g_c.drawIdx; g_c.idxSum += static_cast<uint64_t>(count) * inst; } else g_c.vtxSum += static_cast<uint64_t>(count) * inst;
+        const auto key = std::make_tuple(s.path, s.vw, s.vh, s.rw, s.rh, s.nrt, s.dsv);
+        if (g_fDraw.size() < 40000 || g_fDraw.count(key)) {
+            TrDraw& d = g_fDraw[key];
+            ++d.calls; d.inst += inst;
+            if (indexed) d.idx += static_cast<uint64_t>(count) * inst; else d.vtx += static_cast<uint64_t>(count) * inst;
+        }
+        ++g_fPath[s.path].draws;
+        ++s.draws;
+        trPush(s, 1, 0, 0, 0);
+        sample = (++g_fDrawSeq & 7) == 0;
     }
-    ++g_fPath[s.path].draws;
-    ++s.draws;
-    trPush(s, 1, 0, 0, 0);
+    if (sample) trSampleDraw(l);
 }
 
 void trDisp(void* l, uint32_t x, uint32_t y, uint32_t z) {
@@ -419,10 +603,49 @@ void trResetList(void* l) {
 void trRootSig(void* l, void* rs, int compute) {
     TrLock lk;
     ++g_fRootUse[{reinterpret_cast<uintptr_t>(rs), compute}];
+    TrLs& s = g_trAct[l];
+    s.rs[compute] = reinterpret_cast<uintptr_t>(rs);
+    std::memset(s.tbl[compute], 0, sizeof(s.tbl[compute]));
 }
-void trRootTable(void* l, int compute) {
+void trRootTable(void* l, int compute, UINT idx, uint64_t gp) {
+    uintptr_t rs = 0;
+    std::vector<std::pair<uint32_t, uint8_t>> ranges;
+    {
+        TrLock lk;
+        TrLs& s = g_trAct[l];
+        ++g_c.rootTbl[compute];
+        if (idx < 64) s.tbl[compute][idx] = gp;
+        rs = s.rs[compute];
+        auto ri = g_trRootInfo.find(rs);
+        if (!rs || ri == g_trRootInfo.end() || idx >= ri->second.size() || ri->second[idx].type != 0) return;
+        ranges = ri->second[idx].ranges;
+    }
+    uint32_t bounded = 0, unbStart = 0;
+    bool unb = false;
+    for (const auto& r : ranges) {
+        if (r.first == 0xFFFFFFFFu) { unb = true; unbStart = bounded; break; }
+        bounded += r.first;
+    }
+    if (bounded > 512) bounded = 512;
+    std::vector<TrDesc> ds;
+    int hid = -1;
+    uint32_t st = 0;
+    const bool ok = trTableRead(gp, bounded, ds, hid, st);
     TrLock lk;
-    ++g_c.rootTbl[compute];
+    TrParamStat& ps = g_fParam[{rs, idx}];
+    ++ps.sets;
+    if (!ok) return;   // heap not known (created before the hook) or not shader-visible
+    for (const TrDesc& d : ds) {
+        if (!d.res) continue;
+        ++ps.populated;
+        auto it = g_trRes.find(d.res);
+        if (it != g_trRes.end()) {
+            if (it->second.dim == 1) ++ps.buf;
+            else { ++ps.tex; ps.texBytes += it->second.bytes; }
+        }
+        if (d.kind >= 1 && d.kind <= 3 && (g_fDirect.size() < 400000)) g_fDirect.insert(d.res);
+    }
+    if (unb) ++g_fBind[{hid, st + unbStart}];
 }
 void trRootConst(void* l, int compute, uint32_t dwords) {
     TrLock lk;
@@ -489,11 +712,11 @@ void STDMETHODCALLTYPE hookRsGraphics(void* l, void* rs) {
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, void*)>(g_orig[30])(l, rs);
 }
 void STDMETHODCALLTYPE hookTblCompute(void* l, UINT i, D3D12_GPU_DESCRIPTOR_HANDLE h) {
-    if (trAct()) trRootTable(l, 1);
+    if (trAct()) trRootTable(l, 1, i, h.ptr);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, D3D12_GPU_DESCRIPTOR_HANDLE)>(g_orig[31])(l, i, h);
 }
 void STDMETHODCALLTYPE hookTblGraphics(void* l, UINT i, D3D12_GPU_DESCRIPTOR_HANDLE h) {
-    if (trAct()) trRootTable(l, 0);
+    if (trAct()) trRootTable(l, 0, i, h.ptr);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, D3D12_GPU_DESCRIPTOR_HANDLE)>(g_orig[32])(l, i, h);
 }
 void STDMETHODCALLTYPE hookK1Compute(void* l, UINT i, UINT v, UINT o) {
@@ -580,22 +803,29 @@ void trDescOp(int kind, ID3D12Resource* r, uint64_t cbvVa) {   // 0 cbv, 1 srv, 
     trTouch(reinterpret_cast<uintptr_t>(r), 8);
 }
 void STDMETHODCALLTYPE hookCbvCreate(ID3D12Device* d, const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
+    uintptr_t cb = 0;
+    if (desc && desc->BufferLocation) { TrLock lk; cb = trFindBuffer(desc->BufferLocation); }
+    trDescWrite(3, cb, h.ptr);
     if (trAct()) trDescOp(0, nullptr, desc ? desc->BufferLocation : 0);
     g_trOrigCbv(d, desc, h);
 }
 void STDMETHODCALLTYPE hookSrvCreate(ID3D12Device* d, ID3D12Resource* r, const void* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
+    trDescWrite(1, reinterpret_cast<uintptr_t>(r), h.ptr);
     if (trAct()) trDescOp(1, r, 0);
     g_trOrigSrv(d, r, desc, h);
 }
 void STDMETHODCALLTYPE hookUavCreate(ID3D12Device* d, ID3D12Resource* r, ID3D12Resource* c, const void* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
+    trDescWrite(2, reinterpret_cast<uintptr_t>(r), h.ptr);
     if (trAct()) trDescOp(2, r, 0);
     g_trOrigUav(d, r, c, desc, h);
 }
 void STDMETHODCALLTYPE hookSamplerCreate(ID3D12Device* d, const void* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
+    trDescWrite(4, 0, h.ptr);
     if (trAct()) { TrLock lk; ++g_c.dSampler; }
     g_trOrigSampler(d, desc, h);
 }
 void STDMETHODCALLTYPE hookCopyDescs(ID3D12Device* d, UINT nd, const D3D12_CPU_DESCRIPTOR_HANDLE* ds, const UINT* dsz, UINT ns, const D3D12_CPU_DESCRIPTOR_HANDLE* ss, const UINT* ssz, D3D12_DESCRIPTOR_HEAP_TYPE t) {
+    trDescCopyRanges(nd, ds, dsz, ns, ss, ssz);
     if (trAct()) {
         uint64_t total = 0;
         for (UINT i = 0; i < nd && i < 4096; ++i) total += dsz ? dsz[i] : 1;
@@ -605,6 +835,7 @@ void STDMETHODCALLTYPE hookCopyDescs(ID3D12Device* d, UINT nd, const D3D12_CPU_D
     g_trOrigCopy(d, nd, ds, dsz, ns, ss, ssz, t);
 }
 void STDMETHODCALLTYPE hookCopyDescsSimple(ID3D12Device* d, UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src, D3D12_DESCRIPTOR_HEAP_TYPE t) {
+    trDescCopySimple(n, dst.ptr, src.ptr);
     if (trAct()) { TrLock lk; ++g_c.dCopyCalls; g_c.dCopyDescs += n; }
     g_trOrigCopySimple(d, n, dst, src, t);
 }
@@ -913,6 +1144,98 @@ void trWriteReport() {
                 }
             }
         }
+    }
+
+    // 10 descriptors
+    trAp(o, "\r\n== 10. descriptors (heap contents are read when the report is written, a moment after the traced frame)\r\n");
+    {
+        EnterCriticalSection(&g_trDescCs);
+        trAp(o, "tracked: %zu descriptor heaps, %llu descriptor writes, %llu descriptors copied, %llu operations on heaps the hook did not see (created before it)\r\n", g_trHeaps.size(),
+             (unsigned long long)g_trDescWrites, (unsigned long long)g_trDescCopied, (unsigned long long)g_trDescMiss);
+        struct Sum { uint64_t n[4] = {0, 0, 0, 0}, b[4] = {0, 0, 0, 0}; };
+        auto cls = [&](uintptr_t r, int& c) -> uint64_t {
+            auto it = g_trRes.find(r);
+            if (it == g_trRes.end()) { c = 3; return 0; }
+            c = it->second.dim == 1 ? 0 : (it->second.flags & 7) ? 2 : 1;
+            return it->second.bytes;
+        };
+        auto line = [&](const Sum& s) {
+            char b[300];
+            snprintf(b, sizeof(b), "textures %llu (%.0f MB), buffers %llu (%.0f MB), render-target/UAV/depth textures %llu (%.0f MB), unknown %llu", (unsigned long long)s.n[1], trMb(s.b[1]), (unsigned long long)s.n[0],
+                     trMb(s.b[0]), (unsigned long long)s.n[2], trMb(s.b[2]), (unsigned long long)s.n[3]);
+            return std::string(b);
+        };
+        auto scan = [&](const TrHeapRec& h, uint32_t from, std::unordered_set<uintptr_t>& seen, Sum& s, uint64_t& populated) {
+            for (uint32_t i = from; i < h.count; ++i) {
+                const TrDesc& d = h.d[i];
+                if (!d.res) continue;
+                ++populated;
+                if (!seen.insert(d.res).second) continue;
+                int c = 0;
+                const uint64_t bytes = cls(d.res, c);
+                ++s.n[c]; s.b[c] += bytes;
+            }
+        };
+        trAp(o, "heaps with content:\r\n");
+        for (size_t i = 0; i < g_trHeaps.size(); ++i) {
+            const TrHeapRec& h = *g_trHeaps[i];
+            std::unordered_set<uintptr_t> seen;
+            Sum s;
+            uint64_t pop = 0;
+            scan(h, 0, seen, s, pop);
+            if (!pop) continue;
+            trAp(o, "  heap %zu %s%s size %u, filled %llu: %s\r\n", i, h.type == 0 ? "CBV/SRV/UAV" : h.type == 1 ? "sampler" : h.type == 2 ? "RTV" : "DSV", h.sv ? " shader-visible" : "", h.count,
+                 (unsigned long long)pop, line(s).c_str());
+        }
+        // resources reached directly (bounded part of descriptor tables) this frame
+        Sum direct;
+        for (uintptr_t r : g_fDirect) { int c = 0; const uint64_t bytes = cls(r, c); ++direct.n[c]; direct.b[c] += bytes; }
+        trAp(o, "reached through the BOUNDED part of descriptor tables this frame (%llu graphics + %llu compute table sets): %s\r\n", (unsigned long long)g_c.rootTbl[0], (unsigned long long)g_c.rootTbl[1], line(direct).c_str());
+        // bindless: unbounded ranges
+        std::unordered_set<uintptr_t> bindAll;
+        trAp(o, "unbounded (bindless) tables bound this frame: heap, start index, times set -> what lies from that index to the end of the heap\r\n");
+        int shown = 0;
+        for (const auto& kv : g_fBind) {
+            if (kv.first.first < 0 || static_cast<size_t>(kv.first.first) >= g_trHeaps.size()) continue;
+            const TrHeapRec& h = *g_trHeaps[static_cast<size_t>(kv.first.first)];
+            std::unordered_set<uintptr_t> seen;
+            Sum s;
+            uint64_t pop = 0;
+            scan(h, kv.first.second, seen, s, pop);
+            for (uintptr_t r : seen) bindAll.insert(r);
+            if (++shown <= 24) trAp(o, "  heap %d start %u x%llu: region %u descriptors, filled %llu: %s\r\n", kv.first.first, kv.first.second, (unsigned long long)kv.second, h.count - kv.first.second, (unsigned long long)pop, line(s).c_str());
+        }
+        Sum all;
+        for (uintptr_t r : bindAll) { int c = 0; const uint64_t bytes = cls(r, c); ++all.n[c]; all.b[c] += bytes; }
+        uint64_t both = 0, bothBytes = 0;
+        for (uintptr_t r : g_fDirect) if (bindAll.count(r)) { int c = 0; const uint64_t bytes = cls(r, c); if (c == 1) { ++both; bothBytes += bytes; } }
+        trAp(o, "union of everything reachable through unbounded tables: %s\r\n", line(all).c_str());
+        trAp(o, "textures reachable BOTH directly and through bindless: %llu (%.0f MB)\r\n", (unsigned long long)both, trMb(bothBytes));
+        LeaveCriticalSection(&g_trDescCs);
+
+        trAp(o, "per root parameter (parameter text, sets this frame, average filled descriptors, textures and buffers per set, average texture MB per set):\r\n");
+        std::vector<std::pair<uint64_t, std::pair<uintptr_t, uint32_t>>> pv;
+        for (const auto& kv : g_fParam) pv.emplace_back(kv.second.sets, kv.first);
+        std::sort(pv.begin(), pv.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        int pn = 0;
+        for (const auto& e : pv) {
+            if (++pn > 40) break;
+            const TrParamStat& ps = g_fParam[e.second];
+            auto ri = g_trRootInfo.find(e.second.first);
+            const std::string txt = (ri != g_trRootInfo.end() && e.second.second < ri->second.size()) ? ri->second[e.second.second].text : "?";
+            const double n = static_cast<double>(std::max<uint64_t>(ps.sets, 1));
+            trAp(o, "  rs %p param %2u %-18.18s sets %6llu | filled %.1f | textures %.1f buffers %.1f | texture MB %.2f\r\n", reinterpret_cast<void*>(e.second.first), e.second.second, txt.c_str(),
+                 (unsigned long long)ps.sets, static_cast<double>(ps.populated) / n, static_cast<double>(ps.tex) / n, static_cast<double>(ps.buf) / n, trMb(ps.texBytes) / n);
+        }
+        // sampled draws
+        auto pct = [](std::vector<uint32_t> v, double p) -> uint32_t {
+            if (v.empty()) return 0;
+            std::sort(v.begin(), v.end());
+            return v[static_cast<size_t>(p * static_cast<double>(v.size() - 1))];
+        };
+        trAp(o, "sampled draws (every 8th, %llu): textures reachable directly per draw p50 %u p90 %u max %u p99 %u; texture KB per draw p50 %u p90 %u max %u; buffers per draw p50 %u; draws with no direct texture %llu\r\n",
+             (unsigned long long)g_fDrawSampled, pct(g_fDrawTexCount, 0.5), pct(g_fDrawTexCount, 0.9), pct(g_fDrawTexCount, 1.0), pct(g_fDrawTexCount, 0.99), pct(g_fDrawTexKB, 0.5), pct(g_fDrawTexKB, 0.9),
+             pct(g_fDrawTexKB, 1.0), pct(g_fDrawBufCount, 0.5), (unsigned long long)g_fDrawNoTex);
     }
 
     std::string path = utf8(g_logPath);
