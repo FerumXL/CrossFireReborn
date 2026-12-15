@@ -203,6 +203,34 @@ target_link_libraries(CrossFireDx12DualDemo PRIVATE d3d12 dxgi user32)
 target_include_directories(CrossFireDx12DualDemo PRIVATE tests)
 set_target_properties(CrossFireDx12DualDemo PROPERTIES WIN32_EXECUTABLE ON)
 
+# Stage M0 of the real-scene renderer: glTF scene (Sponza) on one node, classic rasterization pipeline.
+add_executable(CrossFireDx12SceneM0
+    tests/scene/dx12_scene_m0.cpp
+)
+target_link_libraries(CrossFireDx12SceneM0 PRIVATE d3d12 dxgi user32)
+target_include_directories(CrossFireDx12SceneM0 PRIVATE third_party/tinygltf)
+
+# Stage M1: textures (bindless table), forward PBR, normal maps, alpha-mask, 16 point lights; the one-card baseline.
+add_executable(CrossFireDx12SceneM1
+    tests/scene/dx12_scene_m1.cpp
+)
+target_link_libraries(CrossFireDx12SceneM1 PRIVATE d3d12 dxgi user32)
+target_include_directories(CrossFireDx12SceneM1 PRIVATE third_party/tinygltf)
+
+# Stage M3: cascaded shadows, depth pre-pass, Forward+ tiled light culling (compute), GPU timestamps per stage.
+add_executable(CrossFireDx12SceneM3
+    tests/scene/dx12_scene_m3.cpp
+)
+target_link_libraries(CrossFireDx12SceneM3 PRIVATE d3d12 dxgi user32)
+target_include_directories(CrossFireDx12SceneM3 PRIVATE third_party/tinygltf tests/scene)
+
+# Stage M2: the M3 scene split by material over two linked nodes (push of colour+depth through the copy queue, merge by depth).
+add_executable(CrossFireDx12SceneM2
+    tests/scene/dx12_scene_m2.cpp
+)
+target_link_libraries(CrossFireDx12SceneM2 PRIVATE d3d12 dxgi user32)
+target_include_directories(CrossFireDx12SceneM2 PRIVATE third_party/tinygltf tests/scene)
+
 add_executable(CrossFireVulkanLayerTests
     tests/vulkan_layer_test.cpp
 )
@@ -226,6 +254,10 @@ if(MINGW)
     target_link_options(CrossFireDx12AfrTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireRemoteMemProbe PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12DualDemo PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12SceneM0 PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12SceneM1 PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12SceneM3 PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12SceneM2 PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SplitTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12Hook PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12HookTests PRIVATE -static -static-libgcc -static-libstdc++)

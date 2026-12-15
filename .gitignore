@@ -18,3 +18,18 @@ tools/glslang/
 ui/_backup_*.zip
 tools/dxvk/
 tools/vkd3d/
+
+# downloaded scene assets (Sponza etc.), restore with the download step in docs
+assets/
+scene_m0_*.png
+dx12_scene_m0_report.txt
+scene_m1_*.png
+dx12_scene_m1_report.txt
+m1_*.txt
+scene_m3_*.png
+dx12_scene_m3_report.txt
+m3_*.txt
+scene_m2_*.png
+dx12_scene_m2_report.txt
+dx12_scene_m2_single_report.txt
+m2_*.txt
