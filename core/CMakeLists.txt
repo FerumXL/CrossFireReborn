@@ -217,6 +217,12 @@ add_executable(CrossFireDx12SceneM1
 target_link_libraries(CrossFireDx12SceneM1 PRIVATE d3d12 dxgi user32)
 target_include_directories(CrossFireDx12SceneM1 PRIVATE third_party/tinygltf)
 
+# Linked-adapter API probe for the game-transparent mGPU layer design (address equality of mirrored allocations, node masks).
+add_executable(CrossFireDx12LdaProbe
+    tests/dx12_lda_probe.cpp
+)
+target_link_libraries(CrossFireDx12LdaProbe PRIVATE d3d12 dxgi)
+
 # Stage M3: cascaded shadows, depth pre-pass, Forward+ tiled light culling (compute), GPU timestamps per stage.
 add_executable(CrossFireDx12SceneM3
     tests/scene/dx12_scene_m3.cpp
@@ -257,6 +263,7 @@ if(MINGW)
     target_link_options(CrossFireDx12SceneM0 PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SceneM1 PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SceneM3 PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireDx12LdaProbe PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SceneM2 PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SplitTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12Hook PRIVATE -static -static-libgcc -static-libstdc++)
