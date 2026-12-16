@@ -303,3 +303,20 @@ Depth-only passes: none. Consequence: handing the shadow pass to card B (indepen
 less than the ~3 ms copy over x4 even when overlapped; about half of the GPU time is full-screen/compute work that reads the G-buffer of the same frame (tens of MB at 1080p),
 so it cannot be given to B over a PCIe x4 link either. About 9 ms per frame between the sum of passes and the wall time is GPU idle time (CPU or waits).
 The idea "shadow offload" is closed for this game; geometry (~20%) is the only splittable part and its depth+colour merge was measured at ~15 ms.
+
+### 18.3 AMD explicit CrossFire API (AGS) on the R9 270X pair (2026-12-16)
+
+Idea: AMD documents an app-controlled AFR (AGS "Explicit CrossFire API": `AGS_CROSSFIRE_MODE_EXPLICIT_AFR` at device creation, "without requiring a CF driver profile";
+per-resource transfer types DEFAULT / DISABLE / 1STEP_P2P / 2STEP_*, `NotifyResourceBeginAllAccess`, `NotifyResourceEndWrites`, `NotifyResourceEndAllAccess`).
+Our layer already intercepts device and resource creation and knows which resources the GPU writes, so it could mark the cross-frame resources itself and replace the driver's
+conservative "transfer everything at the end of the frame" heuristic (which gave 9-15 FPS on Sons, section 18.1).
+Files used (MIT licence, AMD): `third_party/ags/` (amd_ags.h, amd_ags_x64.dll 6.3.1, the crossfire_sample sources). Probe: `core/tests/ags_probe.cpp` (`CrossFireAgsProbe`):
+creates the device through `agsDriverExtensionsDX11_CreateDevice` in a chosen mode, renders a GPU-heavy full-screen pass at 1080p and optionally a ping-pong history counter.
+
+Result with driver CrossFire ON (one DXGI adapter with two physical GPUs), Radeon Software 22.6.1:
+- AGS sees both cards (GCN 1, 20 CUs, 2048 MB each), device creation succeeds, but `crossfireAPI supported = 0` and active GPUs for the app = 1 in every mode, windowed and fullscreen.
+- Full screen, 1080p, 2000 shader iterations: disable / driver / explicit all 14.1 FPS (same as one card); GPU counters: first card 99-100%, second card 0%.
+  Two early runs gave 23.0 (driver) and 62.6 FPS (explicit) but were not reproducible (62.6 is impossible against a 13.2 FPS single-card baseline), so they are not counted.
+- A history counter read and incremented every frame came out exact (120 of 120) in default tracking mode, at single-card speed.
+Conclusion: on this card pair and this driver the explicit CrossFire API is not available (reason not established; the documentation does not list supported GPUs; XDMA-only is a guess), so the
+"mark the resources ourselves" route is closed here. It remains an option for newer AMD cards.
