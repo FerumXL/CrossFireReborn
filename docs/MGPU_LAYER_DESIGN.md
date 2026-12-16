@@ -284,3 +284,22 @@ Prior work found on the web (2026-12-16; READMEs only, not run; commit dates not
 Conclusion (supersedes the open options of section 18): on this hardware no tried way (our per-draw layer, the driver's AFR, other projects' designs) gave a gain in a real game; the
 only independent project with numbers shows +46% in a benchmark and zero or a loss in a real game on faster links. Not tried: split of the screen by height with only colour
 transferred (as dxvk-mgpu does, cheaper than our depth+colour merge); measuring cross-frame dependencies of Sons to size an AFR transfer.
+
+### 18.2 Per-pass GPU time on Sons Of The Forest (2026-12-16)
+
+`CFR_DX11_TIMING=1` puts a D3D11 timestamp query at every render-target change on card A (card B switched off with a huge `dx11_min_pass_draws.txt` threshold),
+reads them back a few frames later and sums per pass kind (`dx11_dump_now.txt` or exit writes the table into `dx11_mgpu.log`). Compute dispatches are counted into the
+pass that was current when they were issued. Forest, 1920x1080, 9719 frames (the average also contains some menu/loading frames):
+
+| | ms per frame | share of GPU time |
+|---|---|---|
+| sum of passes on the GPU | 22.6 | 100% |
+| wall time per frame | 31.7 | |
+| shadow atlas (4096x2048 depth, 0.2 runs/frame, 173 draws/run) | ~0.9-1.0 | ~4% |
+| geometry passes (G-buffer 4 RT + depth, forward passes, ~700 draws/frame) | ~4-5 | ~20% |
+| full-screen passes with a few draws (lighting, post, compute between them; 7.85 + 4.87 ms) | ~12.7 | ~56% |
+
+Depth-only passes: none. Consequence: handing the shadow pass to card B (independent input, small 10 MB output, no merge) could free at most ~1 ms of ~32 ms,
+less than the ~3 ms copy over x4 even when overlapped; about half of the GPU time is full-screen/compute work that reads the G-buffer of the same frame (tens of MB at 1080p),
+so it cannot be given to B over a PCIe x4 link either. About 9 ms per frame between the sum of passes and the wall time is GPU idle time (CPU or waits).
+The idea "shadow offload" is closed for this game; geometry (~20%) is the only splittable part and its depth+colour merge was measured at ~15 ms.

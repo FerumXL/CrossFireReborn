@@ -486,6 +486,95 @@ double g_ftMax = 0; long long g_ftSlow = 0, g_ftHitch = 0;
 unsigned long long g_passKey = 0;
 long long g_maxElig = 0, g_maxEligAny = 0;
 std::unordered_map<void*, long long> g_blockCount;   // resource -> draws it kept on card A
+// ---- per-pass GPU timing on card A (CFR_DX11_TIMING=1): a timestamp at every render-target change, read back a few frames later ---------------
+bool g_timing = false;
+struct TKey { std::string desc; int cls = 3; };   // cls: 0 depth only, 1 colour + depth, 2 colour only, 3 nothing bound
+struct TFrame { ID3D11Query* disjoint = nullptr; std::vector<ID3D11Query*> ts; std::vector<unsigned long long> keys; std::vector<long long> draws; bool open = false, pending = false; };
+struct TAgg { double ms = 0; long long draws = 0, count = 0; };
+TFrame g_tf[6]; int g_tfCur = 0;
+std::vector<ID3D11Query*> g_tpool;
+std::unordered_map<unsigned long long, TKey> g_tkeys;
+std::unordered_map<unsigned long long, TAgg> g_tagg;
+double g_tGpuMs = 0, g_tWallMs = 0; long long g_tFrames = 0, g_tNotReady = 0, g_tDisjoint = 0, g_tSkipped = 0, g_tMarks = 0, g_tTsFail = 0, g_tHarvest = 0; HRESULT g_tFirstTsHr = S_OK;
+unsigned long long g_tLastTick = 0;
+ID3D11Query* tsQuery() {
+    if (!g_tpool.empty()) { ID3D11Query* q = g_tpool.back(); g_tpool.pop_back(); return q; }
+    D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP, 0}; ID3D11Query* q = nullptr;
+    return SUCCEEDED(gDev[0]->CreateQuery(&qd, &q)) ? q : nullptr;
+}
+std::string describeRes(void* res) {
+    Lk l; auto t = g_tex.find(res);
+    if (t == g_tex.end()) return "?";
+    char b[96]; std::snprintf(b, sizeof(b), "%ux%u fmt%u%s", t->second.desc.Width, t->second.desc.Height, static_cast<unsigned>(t->second.desc.Format), t->second.desc.ArraySize > 1 ? " array" : "");
+    return b;
+}
+void timingMark(unsigned long long key, UINT nRt, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
+    if (!g_timing || !gCtx[0]) return;
+    if (!g_tkeys.count(key)) {
+        TKey k; void* r0 = nullptr; void* dr = nullptr;
+        { Lk l; if (nRt && rtv && rtv[0]) { auto v = g_viewRes.find(rtv[0]); if (v != g_viewRes.end()) r0 = v->second; } if (dsv) { auto v = g_viewRes.find(dsv); if (v != g_viewRes.end()) dr = v->second; } }
+        k.cls = (nRt && dsv) ? 1 : (dsv ? 0 : (nRt ? 2 : 3));
+        char b[64]; std::snprintf(b, sizeof(b), "%u RT", nRt);
+        k.desc = std::string(b) + (nRt ? " [" + describeRes(r0) + "]" : "") + (dsv ? " + depth [" + describeRes(dr) + "]" : " no depth");
+        g_tkeys[key] = k;
+    }
+    TFrame& f = g_tf[g_tfCur];
+    if (f.pending) { ++g_tSkipped; return; }   // the ring is full: this frame is not measured
+    ++g_tMarks;
+    if (!f.open) {
+        if (!f.disjoint) { D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP_DISJOINT, 0}; gDev[0]->CreateQuery(&qd, &f.disjoint); }
+        if (!f.disjoint) return;
+        gCtx[0]->Begin(f.disjoint); f.open = true;
+    }
+    ID3D11Query* q = tsQuery(); if (!q) return;
+    gCtx[0]->End(q); f.ts.push_back(q); f.keys.push_back(key); f.draws.push_back(g_drawsOn[0]);
+}
+void timingFrameEnd() {
+    if (!g_timing || !gCtx[0]) return;
+    TFrame& f = g_tf[g_tfCur];
+    if (f.open) {
+        ID3D11Query* q = tsQuery();
+        if (q) { gCtx[0]->End(q); f.ts.push_back(q); f.keys.push_back(0); f.draws.push_back(g_drawsOn[0]); }
+        gCtx[0]->End(f.disjoint); f.open = false; f.pending = true;
+        g_tfCur = (g_tfCur + 1) % 6;
+    }
+    static double lastWall = 0; const double now = nowMs();
+    for (int step = 0; step < 6; ++step) {   // oldest pending first (the slot about to be reused)
+        TFrame& o = g_tf[(g_tfCur + step) % 6];
+        if (!o.pending) continue;
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+        if (gCtx[0]->GetData(o.disjoint, &dj, sizeof(dj), 0) != S_OK) { ++g_tNotReady; break; }
+        if (dj.Disjoint) ++g_tDisjoint;
+        std::vector<UINT64> t(o.ts.size()); bool ok = !dj.Disjoint, wait = false;
+        ++g_tHarvest;
+        for (size_t i = 0; i < o.ts.size() && ok; ++i) { const HRESULT th = gCtx[0]->GetData(o.ts[i], &t[i], sizeof(UINT64), 0); if (th != S_OK) { ok = false; if (th == S_FALSE) wait = true; else { ++g_tTsFail; if (g_tFirstTsHr == S_OK) g_tFirstTsHr = th; } } }
+        if (wait) { ++g_tNotReady; break; }   // not finished yet: try again next frame
+        if (ok && t.size() >= 2) {
+            for (size_t i = 0; i + 1 < t.size(); ++i) { TAgg& a = g_tagg[o.keys[i]]; a.ms += (t[i + 1] - t[i]) * 1000.0 / static_cast<double>(dj.Frequency); a.draws += o.draws[i + 1] - o.draws[i]; ++a.count; }
+            g_tGpuMs += (t.back() - t.front()) * 1000.0 / static_cast<double>(dj.Frequency); ++g_tFrames;
+        }
+        for (auto q : o.ts) g_tpool.push_back(q);
+        o.ts.clear(); o.keys.clear(); o.draws.clear(); o.pending = false;
+    }
+    if (lastWall > 0) g_tWallMs += now - lastWall;
+    lastWall = now;
+}
+void dumpTiming() {
+    if (!g_timing) return;
+    logf("timing debug: marks %lld, skipped %lld, not ready %lld, disjoint %lld, frames %lld, harvest attempts %lld, timestamp read failures %lld (first hr 0x%08lx)", g_tMarks, g_tSkipped, g_tNotReady, g_tDisjoint, g_tFrames, g_tHarvest, g_tTsFail, static_cast<unsigned long>(g_tFirstTsHr));
+    if (g_tFrames == 0) return;
+    std::vector<std::pair<double, unsigned long long>> v; double cls[4] = {}; long long clsPass[4] = {};
+    for (auto& kv : g_tagg) { if (!kv.first) continue; v.push_back({kv.second.ms, kv.first}); auto k = g_tkeys.find(kv.first); const int c = k != g_tkeys.end() ? k->second.cls : 3; cls[c] += kv.second.ms; clsPass[c] += kv.second.count; }
+    std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    const double nf = static_cast<double>(g_tFrames);
+    logf("timing: %lld frames measured; GPU time per frame %.2f ms (sum of passes), wall time per frame %.2f ms; passes per frame %lld", g_tFrames, g_tGpuMs / nf, g_tWallMs / nf, (clsPass[0] + clsPass[1] + clsPass[2] + clsPass[3]) / g_tFrames);
+    logf("timing by class (ms per frame / share of GPU time / passes per frame): depth only %.2f / %.0f%% / %lld, colour+depth %.2f / %.0f%% / %lld, colour only %.2f / %.0f%% / %lld, nothing bound %.2f / %.0f%% / %lld",
+         cls[0] / nf, 100 * cls[0] / g_tGpuMs, clsPass[0] / g_tFrames, cls[1] / nf, 100 * cls[1] / g_tGpuMs, clsPass[1] / g_tFrames, cls[2] / nf, 100 * cls[2] / g_tGpuMs, clsPass[2] / g_tFrames, cls[3] / nf, 100 * cls[3] / g_tGpuMs, clsPass[3] / g_tFrames);
+    for (size_t i = 0; i < v.size() && i < 20; ++i) {
+        const TAgg& a = g_tagg[v[i].second]; const TKey& k = g_tkeys[v[i].second];
+        logf("  %6.2f ms/frame (%4.1f%%), %5.1f runs/frame, %7.0f draws/frame: %s", a.ms / nf, 100 * a.ms / g_tGpuMs, static_cast<double>(a.count) / nf, static_cast<double>(a.draws) / nf, k.desc.c_str());
+    }
+}
 void dumpBlockers() {
     std::vector<std::pair<long long, void*>> v;
     { Lk l; for (auto& kv : g_blockCount) v.push_back({kv.second, kv.first}); }
@@ -500,6 +589,7 @@ void dumpBlockers() {
     }
 }
 void dumpMemory() {
+    dumpTiming();
     dumpBlockers();
         struct Cat { const char* name; uint64_t bytes = 0; long long n = 0; };
         Cat c[8] = {{"split (one card holds it)"}, {"SRV only, immutable/default, < min split size"}, {"SRV only, with CPU/misc flags or MSAA"}, {"render target / depth / UAV textures"}, {"dynamic or staging textures"}, {"other textures"}, {"buffers"}, {"-"}};
@@ -809,6 +899,7 @@ void applyOm(UINT n, ID3D11RenderTargetView* const* r, ID3D11DepthStencilView* d
     }
     g_passKey = reinterpret_cast<unsigned long long>(d) * 1000003ull ^ (g_nRt ? reinterpret_cast<unsigned long long>(g_rtv[0]) * 7919ull : 0ull) ^ g_nRt;
     g_passStat = &g_passStats[g_passKey];
+    timingMark(g_passKey, g_nRt, g_rtv, d);
     ID3D11RenderTargetView* t[8] = {}; for (UINT i = 0; i < g_nRt; ++i) t[i] = static_cast<ID3D11RenderTargetView*>(mirrorOf(g_rtv[i]));
     gCtx[1]->OMSetRenderTargets(g_nRt, t, static_cast<ID3D11DepthStencilView*>(mirrorOf(d)));
 }
@@ -1105,6 +1196,7 @@ void refreshBackbuffer(IDXGISwapChain* sc) {
 void reportLine(const char* tag);
 void frameEnd(IDXGISwapChain* sc) {
     ++g_present;
+    timingFrameEnd();
     { static double last = 0; const double now = nowMs(); if (last > 0) { const double dt = now - last; if (dt > g_ftMax) g_ftMax = dt; if (dt > 40.0) ++g_ftSlow; if (dt > 100.0) ++g_ftHitch; } last = now; }
     refreshBackbuffer(sc);
     mergePass();
@@ -1112,6 +1204,7 @@ void frameEnd(IDXGISwapChain* sc) {
     passStatsRoll();
     if (g_present % 120 == 0) readLiveConfig();
     if (g_present == 30 || g_present % 300 == 0) reportLine("present");
+    if (g_timing && g_present % 1800 == 0) dumpTiming();
 }
 HRESULT STDMETHODCALLTYPE hPresent(IDXGISwapChain* sc, UINT sync, UINT flags) {
     frameEnd(sc);
@@ -1256,6 +1349,7 @@ void setMain(IUnknown* devUnk, IDXGISwapChain* sc) {
     char e[32];
     if (GetEnvironmentVariableA("CFR_DX11_MIN_SPLIT_MB", e, sizeof(e))) g_minSplitBytes = static_cast<uint64_t>(std::atof(e) * 1048576.0);
     if (GetEnvironmentVariableA("CFR_DX11_PASSTHRU", e, sizeof(e)) && e[0] == '1') g_passthru = true;
+    if (GetEnvironmentVariableA("CFR_DX11_TIMING", e, sizeof(e)) && e[0] == '1') g_timing = true;
     if (GetEnvironmentVariableA("CFR_DX11_MIN_PASS_DRAWS", e, sizeof(e))) g_minPassDraws = std::atoll(e);
     if (GetEnvironmentVariableA("CFR_DX11_MIN_PASS_PIXELS", e, sizeof(e))) g_minPassPixels = static_cast<uint64_t>(std::atoll(e));
     installCtx(ctx);
@@ -1348,6 +1442,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         logf("layer loaded; imports redirected: D3D11CreateDeviceAndSwapChain %s, D3D11CreateDevice %s", ok1 ? "yes" : "no", ok2 ? "yes" : "no");
     } else if (reason == DLL_PROCESS_DETACH && gDev[1]) {
         reportLine("exit");
+        dumpTiming();
         logf("summary: %lld frames; per frame: merge %.2f ms (%lld merged passes), duplicating textures %.0f ms total, binding views %.2f ms", g_present, g_present ? g_phMerge / static_cast<double>(g_present) : 0.0, g_merged, g_phDup, g_present ? g_phBind / static_cast<double>(g_present) : 0.0);
     }
     return TRUE;
