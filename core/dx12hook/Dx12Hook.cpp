@@ -552,7 +552,19 @@ HRESULT STDMETHODCALLTYPE hookQueue(ID3D12Device* dev, const D3D12_COMMAND_QUEUE
 // a batch is the difference of two neighbouring stamps (it includes waits on other queues). Each batch is described by
 // what its lists contain (draws, dispatches, indirect, copies, bytes written/read according to resource barriers).
 // ----------------------------------------------------------------------------------------------------------------
-struct ListStat { uint32_t draws = 0, disp = 0, ind = 0, copies = 0; uint64_t wbytes = 0, rbytes = 0; };
+struct VpCnt { uint32_t w = 0, h = 0, n = 0; };
+struct ListStat { uint32_t draws = 0, disp = 0, ind = 0, copies = 0; uint64_t wbytes = 0, rbytes = 0; uint32_t cw = 0, ch = 0; VpCnt vp[4]; };
+static void vpAdd(VpCnt* vp, uint32_t w, uint32_t h, uint32_t n) {
+    if (!w || !n) return;
+    int slot = -1, minI = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (vp[i].w == w && vp[i].h == h) { vp[i].n += n; return; }
+        if (!vp[i].w && slot < 0) slot = i;
+        if (vp[i].n < vp[minI].n) minI = i;
+    }
+    if (slot < 0) slot = minI;
+    vp[slot] = {w, h, n};
+}
 CRITICAL_SECTION g_lsCs;
 bool g_lsInit = false;
 std::unordered_map<void*, ListStat> g_ls;
@@ -564,6 +576,15 @@ void lsNote(void* l, LsField f) {
     EnterCriticalSection(&g_lsCs);
     ListStat& st = g_ls[l];
     if (f == LS_DRAW) st.draws++; else if (f == LS_DISP) st.disp++; else if (f == LS_IND) st.ind++; else st.copies++;
+    if (f == LS_DRAW || f == LS_IND) vpAdd(st.vp, st.cw, st.ch, 1);
+    LeaveCriticalSection(&g_lsCs);
+}
+void lsViewport(void* l, UINT n, const D3D12_VIEWPORT* v) {
+    if (!g_timingOn || !v || !n) return;
+    EnterCriticalSection(&g_lsCs);
+    ListStat& st = g_ls[l];
+    st.cw = static_cast<uint32_t>(v[0].Width + 0.5f);
+    st.ch = static_cast<uint32_t>(v[0].Height + 0.5f);
     LeaveCriticalSection(&g_lsCs);
 }
 void lsBytes(void* l, uint64_t w, uint64_t r) {
@@ -575,7 +596,7 @@ void lsBytes(void* l, uint64_t w, uint64_t r) {
 }
 
 constexpr uint32_t kStamps = 4096, kSeg = 32, kSegs = kStamps / kSeg;
-struct BatchMeta { uint32_t lists = 0, draws = 0, disp = 0, ind = 0, copies = 0; uint64_t wbytes = 0, rbytes = 0, frame = 0; };
+struct BatchMeta { uint32_t lists = 0, draws = 0, disp = 0, ind = 0, copies = 0; uint64_t wbytes = 0, rbytes = 0, frame = 0; VpCnt vp[4]; };
 struct Stamper {
     ID3D12CommandQueue* q = nullptr;
     D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -663,7 +684,7 @@ void createStamper(int qi) {
 void timingPoll() {
     if (!g_timingOn) return;
     for (int i = 0; i < g_qregCount && i < kMaxQ; ++i)
-        if (!g_st[i] && (g_qreg[i].type == D3D12_COMMAND_LIST_TYPE_DIRECT || g_qreg[i].type == D3D12_COMMAND_LIST_TYPE_COMPUTE)) createStamper(i);
+        if (!g_st[i] && g_qreg[i].type == D3D12_COMMAND_LIST_TYPE_DIRECT) createStamper(i);   // direct queue only: stamping the compute queue is not worth the risk
     for (int i = 0; i < kMaxQ; ++i) {
         Stamper* st = g_st[i];
         if (!st || !st->ready) continue;
@@ -745,10 +766,37 @@ void timingLog() {
     for (auto& b : one) {
         if (b.ms < 0.15 && shown >= 12) continue;
         char buf[200];
-        snprintf(buf, sizeof(buf), "%sq%d:%.2fms[%ul d%u c%u i%u cp%u w%.0f r%.0f]", shown ? " " : "", b.queue, b.ms, b.m.lists, b.m.draws, b.m.disp, b.m.ind, b.m.copies,
-                 static_cast<double>(b.m.wbytes) / 1048576.0, static_cast<double>(b.m.rbytes) / 1048576.0);
+        int top = 0;
+        for (int k = 1; k < 4; ++k) if (b.m.vp[k].n > b.m.vp[top].n) top = k;
+        snprintf(buf, sizeof(buf), "%sq%d:%.2fms[%ul d%u c%u i%u cp%u w%.0f r%.0f vp%ux%u:%u]", shown ? " " : "", b.queue, b.ms, b.m.lists, b.m.draws, b.m.disp, b.m.ind, b.m.copies,
+                 static_cast<double>(b.m.wbytes) / 1048576.0, static_cast<double>(b.m.rbytes) / 1048576.0, b.m.vp[top].w, b.m.vp[top].h, b.m.vp[top].n);
         line += buf;
         if (++shown >= 60) break;
+    }
+    {   // all batches of this frame, and the per-viewport totals over the whole window
+        std::string all;
+        int cnt = 0;
+        for (auto& b : one) {
+            int top = 0;
+            for (int k = 1; k < 4; ++k) if (b.m.vp[k].n > b.m.vp[top].n) top = k;
+            char buf[120];
+            snprintf(buf, sizeof(buf), "%.3f,%u,%u,%u,%u,%ux%u:%u;", b.ms, b.m.lists, b.m.draws, b.m.disp, b.m.ind, b.m.vp[top].w, b.m.vp[top].h, b.m.vp[top].n);
+            all += buf;
+            if (++cnt % 25 == 0) { logf("timing batches (ms,lists,draws,disp,ind,vp): %s", all.c_str()); all.clear(); }
+        }
+        if (!all.empty()) logf("timing batches (ms,lists,draws,disp,ind,vp): %s", all.c_str());
+        std::map<std::pair<uint32_t, uint32_t>, std::pair<double, uint64_t>> byVp;   // dominant viewport -> ms, batches
+        double noDraw = 0;
+        for (auto& b : v) {
+            if (!(g_st[b.queue] && g_st[b.queue]->type == D3D12_COMMAND_LIST_TYPE_DIRECT)) continue;
+            int top = 0;
+            for (int k = 1; k < 4; ++k) if (b.m.vp[k].n > b.m.vp[top].n) top = k;
+            if (!b.m.vp[top].n) { noDraw += b.ms; continue; }
+            auto& e = byVp[{b.m.vp[top].w, b.m.vp[top].h}];
+            e.first += b.ms; e.second++;
+        }
+        for (auto& kv : byVp) logf("timing by dominant viewport %ux%u: %.2f ms per frame in %llu batches", kv.first.first, kv.first.second, kv.second.first / nf, static_cast<unsigned long long>(kv.second.second));
+        logf("timing batches without draws: %.2f ms per frame", noDraw / nf);
     }
     logf("timing frame map (frame %llu, %zu batches; ms [lists draws dispatch indirect copies writtenMB readMB]): %s", static_cast<unsigned long long>(pick), one.size(), line.c_str());
 }
@@ -759,6 +807,19 @@ void STDMETHODCALLTYPE hookExec(ID3D12CommandQueue* q, UINT n, ID3D12CommandList
     if (g_trFrameActive) trExec(q, n);
     Stamper* st = nullptr;
     if (g_timingOn) {
+        // queues created before the hook was installed were never registered: register on first use
+        bool known = false;
+        for (int i = 0; i < g_qregCount && i < kMaxQ; ++i) if (g_qreg[i].q == q) { known = true; break; }
+        if (!known && g_lsInit) {
+            EnterCriticalSection(&g_lsCs);
+            for (int i = 0; i < g_qregCount && i < kMaxQ; ++i) if (g_qreg[i].q == q) known = true;
+            if (!known) {
+                const D3D12_COMMAND_QUEUE_DESC qd = q->GetDesc();
+                regQueue(q, qd.Type);
+                logf("timing: registered queue %p (type %d) on first use", static_cast<void*>(q), static_cast<int>(qd.Type));
+            }
+            LeaveCriticalSection(&g_lsCs);
+        }
         for (int i = 0; i < kMaxQ; ++i) if (g_st[i] && g_st[i]->q == q && g_st[i]->ready) { st = g_st[i]; break; }
     }
     if (!st) { g_origExec(q, n, lists); return; }
@@ -770,6 +831,8 @@ void STDMETHODCALLTYPE hookExec(ID3D12CommandQueue* q, UINT n, ID3D12CommandList
         if (it == g_ls.end()) continue;
         bm.draws += it->second.draws; bm.disp += it->second.disp; bm.ind += it->second.ind; bm.copies += it->second.copies;
         bm.wbytes += it->second.wbytes; bm.rbytes += it->second.rbytes;
+        for (int k = 0; k < 4; ++k) vpAdd(bm.vp, it->second.vp[k].w, it->second.vp[k].h, it->second.vp[k].n);
+        // the list keeps its last viewport for the next use only until Reset; drop the record
         g_ls.erase(it);
     }
     LeaveCriticalSection(&g_lsCs);
@@ -1115,10 +1178,11 @@ void patchCommandList(ID3D12Device* dev) {
             {15, reinterpret_cast<void*>(&hookCopyBuf)}, {16, reinterpret_cast<void*>(&hookCopyTex)}, {17, reinterpret_cast<void*>(&hookCopyRes)},
             {26, reinterpret_cast<void*>(&hookBarrier)}, {28, reinterpret_cast<void*>(&hookSetHeaps)}, {46, reinterpret_cast<void*>(&hookSetRts)},
             {59, reinterpret_cast<void*>(&hookExecIndirect)}, {56, reinterpret_cast<void*>(&hookSetMarker)},
-            {57, reinterpret_cast<void*>(&hookBeginEvent)}};
+            {57, reinterpret_cast<void*>(&hookBeginEvent)}, {21, reinterpret_cast<void*>(&hookViewports)}};
         int ok = 0;
         for (const Slot& sl : slots) {
             void* o = nullptr;
+            if (sl.idx == 21 && (g_trOn || !g_timingOn)) continue;   // the trace installs its own viewport hook; without timing it is not needed
             if (patchSlot(&v[sl.idx], sl.hook, &o)) { g_orig[sl.idx] = o; ok++; }
         }
         // DXR entries exist only on runtimes whose list class implements ID3D12GraphicsCommandList4

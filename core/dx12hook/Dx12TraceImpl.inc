@@ -701,6 +701,7 @@ HRESULT STDMETHODCALLTYPE hookReset(void* l, void* al, void* pso) {
 }
 void STDMETHODCALLTYPE hookViewports(void* l, UINT n, const D3D12_VIEWPORT* v) {
     if (trAct()) trViewports(l, n, v);
+    lsViewport(l, n, v);
     reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, const D3D12_VIEWPORT*)>(g_orig[21])(l, n, v);
 }
 void STDMETHODCALLTYPE hookRsCompute(void* l, void* rs) {
