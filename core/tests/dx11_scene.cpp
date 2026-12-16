@@ -41,6 +41,16 @@ SOut vs_stream(uint id : SV_VertexID) {
     return o;
 }
 float4 ps_stream(SOut i) : SV_Target { return tex0.SampleLevel(smp, i.uv, 0); }
+struct MOut { float4 a : SV_Target0; float4 b : SV_Target1; };
+MOut ps_mrt(VSOut i) {
+    float3 n = normalize(i.nrm);
+    float l = saturate(dot(n, -lightDir.xyz)) * 0.8 + 0.2;
+    float4 c = tex0.Sample(smp, i.uv);
+    MOut o; o.a = float4(c.rgb * tint.rgb * l, 1); o.b = float4(n * 0.5 + 0.5, 1); return o;
+}
+Texture2D<float4> rt0 : register(t0);
+Texture2D<float4> rt1 : register(t1);
+float4 ps_final(float4 pos : SV_Position) : SV_Target { int3 p = int3(pos.xy, 0); return float4(rt0.Load(p).rgb * 0.75 + rt1.Load(p).rgb * 0.25, 1); }
 float4 ps_main(VSOut i) : SV_Target {
     float3 n = normalize(i.nrm);
     float l = saturate(dot(n, -lightDir.xyz)) * 0.8 + 0.2;
@@ -58,7 +68,7 @@ static LRESULT CALLBACK wp(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_DES
 
 int main(int argc, char** argv) {
     UINT W = 1280, H = 720, nObj = 48, texSize = 4096, frames = 300;
-    std::string shot; bool stream = false;
+    std::string shot; bool stream = false, dyn = false, mrt = false;
     float zoom = 1.0f;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--objects") && i + 1 < argc) nObj = static_cast<UINT>(std::atoi(argv[++i]));
@@ -66,6 +76,8 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--size") && i + 1 < argc) { unsigned w = 0, h = 0; if (std::sscanf(argv[++i], "%ux%u", &w, &h) == 2) { W = w; H = h; } }
         else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) frames = static_cast<UINT>(std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--stream")) stream = true;
+        else if (!std::strcmp(argv[i], "--dyn")) dyn = true;
+        else if (!std::strcmp(argv[i], "--mrt")) mrt = true;
         else if (!std::strcmp(argv[i], "--zoom") && i + 1 < argc) zoom = static_cast<float>(std::atof(argv[++i]));
         else if (!std::strcmp(argv[i], "--shot") && i + 1 < argc) shot = argv[++i];
     }
@@ -87,6 +99,11 @@ int main(int argc, char** argv) {
     if (FAILED(pD3DCompile(kShader, std::strlen(kShader), "scene", nullptr, nullptr, "ps_main", "ps_5_0", 0, 0, &psb, &err))) { std::printf("ps: %s\n", err ? static_cast<char*>(err->GetBufferPointer()) : "?"); return 2; }
     ID3DBlob *svb = nullptr, *spb = nullptr;
     if (FAILED(pD3DCompile(kShader, std::strlen(kShader), "scene", nullptr, nullptr, "vs_stream", "vs_5_0", 0, 0, &svb, &err)) || FAILED(pD3DCompile(kShader, std::strlen(kShader), "scene", nullptr, nullptr, "ps_stream", "ps_5_0", 0, 0, &spb, &err))) { std::printf("stream shaders failed\n"); return 2; }
+    ID3DBlob *mpb = nullptr, *fpb = nullptr;
+    if (FAILED(pD3DCompile(kShader, std::strlen(kShader), "scene", nullptr, nullptr, "ps_mrt", "ps_5_0", 0, 0, &mpb, &err)) || FAILED(pD3DCompile(kShader, std::strlen(kShader), "scene", nullptr, nullptr, "ps_final", "ps_5_0", 0, 0, &fpb, &err))) { std::printf("mrt shaders: %s\n", err ? static_cast<char*>(err->GetBufferPointer()) : "?"); return 2; }
+    ID3D11PixelShader *psMrt = nullptr, *psFinal = nullptr;
+    dev->CreatePixelShader(mpb->GetBufferPointer(), mpb->GetBufferSize(), nullptr, &psMrt);
+    dev->CreatePixelShader(fpb->GetBufferPointer(), fpb->GetBufferSize(), nullptr, &psFinal);
     ID3D11VertexShader *vsS = nullptr; ID3D11PixelShader* psS = nullptr;
     dev->CreateVertexShader(svb->GetBufferPointer(), svb->GetBufferSize(), nullptr, &vsS);
     dev->CreatePixelShader(spb->GetBufferPointer(), spb->GetBufferSize(), nullptr, &psS);
@@ -119,8 +136,13 @@ int main(int argc, char** argv) {
     dev->CreateBuffer(&bd, &sdt, &vb);
     bd.ByteWidth = static_cast<UINT>(idx.size() * 2); bd.BindFlags = D3D11_BIND_INDEX_BUFFER; sdt.pSysMem = idx.data();
     dev->CreateBuffer(&bd, &sdt, &ib);
-    bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; dev->CreateBuffer(&bd, nullptr, &cbF);
+    bd.ByteWidth = 80; bd.Usage = dyn ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = dyn ? D3D11_CPU_ACCESS_WRITE : 0; dev->CreateBuffer(&bd, nullptr, &cbF);
     bd.ByteWidth = 80; dev->CreateBuffer(&bd, nullptr, &cbO);
+    auto upd = [&](ID3D11Buffer* b, const void* data) {
+        if (!dyn) { ctx->UpdateSubresource(b, 0, nullptr, data, 0, 0); return; }
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (SUCCEEDED(ctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { std::memcpy(m.pData, data, 80); ctx->Unmap(b, 0); }
+    };
 
     D3D11_SAMPLER_DESC smd{}; smd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; smd.AddressU = smd.AddressV = smd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP; smd.MaxLOD = D3D11_FLOAT32_MAX;
     ID3D11SamplerState* smp = nullptr; dev->CreateSamplerState(&smd, &smp);
@@ -137,6 +159,14 @@ int main(int argc, char** argv) {
     D3D11_DEPTH_STENCIL_VIEW_DESC dvd{}; dvd.Format = DXGI_FORMAT_D32_FLOAT; dvd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
     ID3D11DepthStencilView* dsv = nullptr; dev->CreateDepthStencilView(depth, &dvd, &dsv);
 
+    ID3D11Texture2D *mrtA = nullptr, *mrtB = nullptr; ID3D11RenderTargetView *mrtAv = nullptr, *mrtBv = nullptr; ID3D11ShaderResourceView *mrtAs = nullptr, *mrtBs = nullptr;
+    if (mrt) {
+        D3D11_TEXTURE2D_DESC md{}; md.Width = W; md.Height = H; md.MipLevels = 1; md.ArraySize = 1; md.SampleDesc.Count = 1; md.Usage = D3D11_USAGE_DEFAULT; md.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        md.Format = DXGI_FORMAT_R8G8B8A8_UNORM; dev->CreateTexture2D(&md, nullptr, &mrtA);
+        md.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; dev->CreateTexture2D(&md, nullptr, &mrtB);
+        dev->CreateRenderTargetView(mrtA, nullptr, &mrtAv); dev->CreateRenderTargetView(mrtB, nullptr, &mrtBv);
+        dev->CreateShaderResourceView(mrtA, nullptr, &mrtAs); dev->CreateShaderResourceView(mrtB, nullptr, &mrtBs);
+    }
     // the big part: one texture per object, with initial data for every mip level
     const UINT mips = [&] { UINT m = 1, s = texSize; while (s > 1) { s >>= 1; ++m; } return m; }();
     std::vector<ID3D11Texture2D*> tex(nObj); std::vector<ID3D11ShaderResourceView*> srv(nObj);
@@ -189,23 +219,25 @@ int main(int argc, char** argv) {
         float proj[16] = {fy / asp, 0, 0, 0, 0, fy, 0, 0, 0, 0, zfar / (zfar - zn), 1, 0, 0, -zn * zfar / (zfar - zn), 0};
         float vp[16]; mulMat(view, proj, vp);
         float fb[20]; std::memcpy(fb, vp, 64); fb[16] = 0.3f; fb[17] = -0.8f; fb[18] = 0.4f; fb[19] = 0;
-        ctx->UpdateSubresource(cbF, 0, nullptr, fb, 0, 0);
+        upd(cbF, fb);
         const float clear[4] = {0.45f, 0.62f, 0.85f, 1.f};
-        ctx->OMSetRenderTargets(1, &rtv, dsv);
-        ctx->ClearRenderTargetView(rtv, clear);
+        ID3D11RenderTargetView* rts[2] = {mrt ? mrtAv : rtv, mrtBv};
+        ctx->OMSetRenderTargets(mrt ? 2 : 1, rts, dsv);
+        ctx->ClearRenderTargetView(rts[0], clear);
+        if (mrt) { const float c2[4] = {0, 0, 0, 0}; ctx->ClearRenderTargetView(mrtBv, c2); }
         ctx->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
         D3D11_VIEWPORT vpt{0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1}; ctx->RSSetViewports(1, &vpt);
         ctx->RSSetState(rs); ctx->OMSetDepthStencilState(dss, 0);
         ctx->IASetInputLayout(lay); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         UINT stride = sizeof(Vtx), off0 = 0; ctx->IASetVertexBuffers(0, 1, &vb, &stride, &off0); ctx->IASetIndexBuffer(ib, DXGI_FORMAT_R16_UINT, 0);
-        ctx->VSSetShader(vs, nullptr, 0); ctx->PSSetShader(ps, nullptr, 0);
+        ctx->VSSetShader(vs, nullptr, 0); ctx->PSSetShader(mrt ? psMrt : ps, nullptr, 0);
         ctx->VSSetConstantBuffers(0, 1, &cbF); ctx->PSSetConstantBuffers(0, 1, &cbF); ctx->VSSetConstantBuffers(1, 1, &cbO); ctx->PSSetConstantBuffers(1, 1, &cbO);
         ctx->PSSetSamplers(0, 1, &smp);
         if (stream) {
             ctx->IASetInputLayout(nullptr); ctx->VSSetShader(vsS, nullptr, 0); ctx->PSSetShader(psS, nullptr, 0);
             for (UINT o = 0; o < nObj; ++o) {   // back to front: the later object has the smaller z and is always shaded
                 float cb[20] = {}; cb[16] = static_cast<float>((f * 37 + o * 101) % 64) / 100.f; cb[17] = static_cast<float>((f * 53 + o * 17) % 64) / 100.f; cb[18] = 0.95f - 0.9f * o / nObj;
-                ctx->UpdateSubresource(cbO, 0, nullptr, cb, 0, 0);
+                upd(cbO, cb);
                 ctx->PSSetShaderResources(0, 1, &srv[o]);
                 ctx->Draw(3, 0);
             }
@@ -215,9 +247,17 @@ int main(int argc, char** argv) {
             const float px = (gx - grid * 0.5f) * 3.0f, pz = (gz - grid * 0.5f) * 3.0f;
             const float sc2 = 2.2f;
             const float world[20] = {sc2, 0, 0, 0, 0, sc2, 0, 0, 0, 0, sc2, 0, px, sc2 * 0.5f, pz, 1, 1, 1, 1, 1};
-            ctx->UpdateSubresource(cbO, 0, nullptr, world, 0, 0);
+            upd(cbO, world);
             ctx->PSSetShaderResources(0, 1, &srv[o]);
             ctx->DrawIndexed(36, 0, 0);
+        }
+        if (mrt) {
+            ctx->OMSetRenderTargets(1, &rtv, nullptr);
+            ctx->IASetInputLayout(nullptr); ctx->VSSetShader(vsS, nullptr, 0); ctx->PSSetShader(psFinal, nullptr, 0);
+            float cb[20] = {}; cb[18] = 0.5f; upd(cbO, cb);
+            ID3D11ShaderResourceView* two[2] = {mrtAs, mrtBs}; ctx->PSSetShaderResources(0, 2, two);
+            ctx->Draw(3, 0);
+            ID3D11ShaderResourceView* none[2] = {}; ctx->PSSetShaderResources(0, 2, none);
         }
         const bool capture = !shot.empty() && f == frames - 1;
         if (capture) {

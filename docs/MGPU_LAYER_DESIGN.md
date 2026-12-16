@@ -210,3 +210,77 @@ The synthetic scene is not a real game; no number above is a game result.
 
 Sons Of The Forest (Unity, D3D11 level 11.1, 1920x1080; installed 2026-12-16): the observation hook works on it with the winmm proxy
 (`traces/sons_of_the_forest_dx11_trace_menu_2026-12-16.txt`, menu/loading only: 1140 draws and 356 dispatches per frame, 984 textures / 929 MB created).
+
+## 18. D3D11 layer on real games: Brick Rigs and Sons Of The Forest (2026-12-16, result: no gain)
+
+State of the layer after section 17 (core/dx11layer/MgpuDx11.cpp): a twin D3D11 device on the other card for every program device (the device that
+creates the swap chain becomes the main one); all objects are mirrored; large SRV-only textures are "split" (real on one card, 4x4 stand-in on the other,
+views bound lazily at draw time, a duplicate is made on demand); dynamic buffers/textures are written through a shadow copy and mirrored at Unmap;
+MRT and depth are merged per pass (depth compare made strict so card B's cleared pixels never win); vertex-shader views are bound per card like pixel-shader views.
+A draw may go to card B only if: its pass is large (>= 500000 pixels) and had >= `CFR_DX11_MIN_PASS_DRAWS` such draws in the previous frame, depth test + write
+are on, blending is off, and none of its inputs (SRVs, vertex/index buffers) is written by card A's GPU in the same frame (resources written in earlier frames
+are copied to B once). Synthetic scene (`--dyn --mrt`) is unchanged by all of this: 6668 pixels differ by more than 16/255, as expected for mixed placement.
+
+Games are run through the winmm proxy (`CrossFireMgpuDx11Proxy.dll` as `winmm.dll` + a copy of the system winmm as `cfrwinmm.dll`); Unity does not import
+Direct3D 11, so the proxy patches the GetProcAddress import of UnityPlayer.dll. Switches: `CFR_DX11_PASSTHRU=1` (the layer only observes, device-side hooks
+included: an earlier version still replaced big textures with stand-ins in this mode and produced a wrong baseline with missing textures), live file
+`dx11_min_pass_draws.txt` (threshold, re-read every 120 frames; a huge value disables card B), `dx11_dump_now.txt` (memory/blocker breakdown into the log).
+
+Bugs found on real content (all fixed): freed probe devices (UE4 makes three), recursion when creating the twin, reversed-Z (GREATER_EQUAL) depth,
+B's cleared depth beating A's far plane, blended draws sent to B, CreateShaderResourceView with a view that asks for more mips than the 4x4 stand-in has
+(UE4 crash on "ultra"), vertex-shader texture reads (terrain height maps) not bound on card B (landscape vanished), passes whose merge was skipped.
+
+### Brick Rigs (UE4.27, 1080p, menu and a map)
+
+- Menu: 100-120 FPS with or without B. Card B takes 10-25% of the draws, most passes are small or have no writable depth.
+- Map on ultra, threshold 20: merge costs ~30 ms per frame (1-2 full-resolution passes through system memory), FPS 8-14; with B switched off live 48 FPS.
+  Back-to-back live toggling on the map: 48.2 / 49.1 / 50.4 / 46.3 FPS (off / on / off / on): no difference.
+- Picture glitches seen with B active before the fixes above; one unexplained case: striped text on a station information board (not analysed).
+
+### Sons Of The Forest (Unity, 1920x1080, forest)
+
+- Same place, switched live (B off / on / off / on): 27.0 / 26.2 / 26.3 / 26.1 FPS. No gain. Earlier runs at different places (beach vs forest) are not comparable.
+- Card A: 3D engine 95% busy, card B: 4%; the game uses ~236% of 400% CPU.
+- Card B receives ~1.3% of the draws: 86% of the draws that could go to B read something card A writes in the same frame.
+  The blockers are few: a 512x512x5 array texture (10 MB, 441k draws), two 1x1 R32_FLOAT textures (auto-exposure, 432k draws), a 15 KB buffer (140k draws).
+  The 1x1 textures and the small buffer could be handed to B with a one-frame delay; the 10 MB array is written by A in the same frame, so B would have to wait for A.
+- Video memory (Windows counters): card A 1951 of 2048 MB used, 379 MB spilled into system memory; card B 1964 MB used because the twin mirrors everything.
+  Game data seen by the layer: ~3 GB = buffers 1669 MB (55k objects), render targets/depth/UAV 831 MB, textures ~650 MB (only 508 MB of them split).
+  So pooling textures cannot fix the memory shortage; geometry buffers would have to be split and the draws that use them sent to the card that holds them.
+
+### Conclusion
+
+On both games the layer keeps the picture correct (after the fixes) but gives no speed-up and, with B active on heavy passes, a large slow-down. Reasons:
+the per-pass merge costs more than a whole frame of a light game (~15 ms at 1080p per colour+depth through a PCIe x4 link), Unity/UE passes depend on
+data the other card wrote in the same frame, and memory cannot be pooled without a direct path between the cards. The 2.5-2.7x of section 17 exists only for
+a synthetic scene that is memory-bound and has no such dependencies. Open options: (1) alternate frames between the cards (AFR) for games without temporal
+history (needs a full copy of the resources on both cards, no memory gain); (2) hand the tiny per-frame inputs to B with a one-frame delay and measure again.
+
+### 18.1 Driver CrossFire on Sons Of The Forest, and what others have done (2026-12-16)
+
+Driver CrossFire (Radeon Software 22.6.1, driver 27.20.20913, two R9 270X, bridge, second card on PCIe x4) was switched on for a comparison with the layer.
+`CrossFireFpsLog.dll` (core/dx11layer/FpsLog.cpp, winmm proxy, patches the shared IDXGISwapChain Present slots, writes `fps_log.txt`) was used as an FPS counter, it works with one visible adapter.
+
+| Sons Of The Forest, same place in the forest | FPS |
+|---|---|
+| one card (CrossFire off) | 26-29 |
+| driver CrossFire on, no game profile | 26-29 (second card idle, 96 MB used) |
+| driver CrossFire on, per-game profile "AMD CrossFire Mode" = compatible (AFR) | 9-15 (median 11), both cards busy (39% / 53%), flickering picture and cursor |
+
+The other CrossFire modes of the profile were tried by the user: same result or garbage or half the FPS. Anti-aliasing was already off in the game, so temporal AA is not the cause.
+The profile was set back to "off" afterwards. Brick Rigs and Sons folders are clean (no winmm.dll / cfrwinmm.dll / steam_appid.txt).
+
+Cards: a unified view (3D engine load per adapter) showed card A 95% busy and card B 4% during the layer runs; GPU memory 1951/2048 MB on A with 379 MB spilled to system memory.
+
+Prior work found on the web (2026-12-16; READMEs only, not run; commit dates not seen):
+- Lucid Hydra (2009-2010): intercepted DirectX/OpenGL calls and spread them over GPUs, kept a per-game list, mixed-vendor gains were next to nothing.
+- DX12 explicit multi-adapter (Ashes of the Singularity): needs developer support, ~2 ms per frame transfer cost reported by Oxide.
+- ogiwrghs/dxvk-mgpu (DXVK fork, D3D11): mirrors every command to two Vulkan devices, splits screen-space passes by scissor (top/bottom), shadows and compute run fully on both,
+  composite through host-visible shared memory one frame behind. On two GTX 1080 Ti (x16 + x8): Fire Strike graphics test 2 at 4K 20.58 -> 30.03 FPS (+46%),
+  BeamNG.drive empty map 4K 44.5 -> 45.2, BeamNG.drive 1080p 50.9 -> 37.0 (slower). Author's own limits: commands recorded twice on the CPU, tested on two identical NVIDIA cards only.
+- QuayeWorks/DualGPU-AFR (D3D11 proxy, experimental): no numbers; "resource synchronization is the primary challenge in real engines".
+- AMD documents CrossFire in D3D11 as driver-profile based; a user profile can flicker or run slower; no public editor of the CrossFire profile database was found.
+
+Conclusion (supersedes the open options of section 18): on this hardware no tried way (our per-draw layer, the driver's AFR, other projects' designs) gave a gain in a real game; the
+only independent project with numbers shows +46% in a benchmark and zero or a loss in a real game on faster links. Not tried: split of the screen by height with only colour
+transferred (as dxvk-mgpu does, cheaper than our depth+colour merge); measuring cross-frame dependencies of Sons to size an AFR transfer.
