@@ -1,0 +1,279 @@
+CrossFire Reborn - DX12 frame trace
+executable: C:\games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe
+traced frame: after 2500 presented frames, previous frame time 43.84 ms, swap chain 1920x1080, default-adapter node count 2
+NOTES: (1) no GPU times here: the frame is described by counts, sizes and structure. (2) 'created' resources are everything the game created since the hook
+started, destroyed ones are not removed (the hook does not see releases). (3) a resource read only through descriptors written earlier (bindless heaps) is
+NOT in the 'touched' sets; only barriers, render-target binds, raw GPU addresses, descriptor writes and copies in this frame are seen.
+
+== 1. one frame, totals
+command lists closed 55 (reset 62), ExecuteCommandLists 22 calls / 71 lists
+draws 4108 (indexed 3898; indexed primitives-indices 5987274, non-indexed vertices 7782), dispatches 88 (thread groups 188275), ExecuteIndirect 165
+copies: buffer 247 (0.3 MB, of which from upload heaps 0.3 MB), texture 5, whole-resource 2
+barriers: calls 391, transitions 941, aliasing 134, UAV 92, split (begin/end) 0
+render-target binds 201, viewport sets 156
+root bindings: descriptor tables graphics 10254 / compute 582; root constants calls graphics 0 (0 dwords) / compute 0 (0 dwords)
+raw GPU addresses given to the root signature: graphics CBV 0 SRV 0 UAV 0 | compute CBV 8 SRV 0 UAV 0
+vertex-buffer sets 3396 (11866 views), index-buffer sets 3095; addresses (root + vertex + index) resolved to a known buffer 14937, unresolved 32
+descriptor writes: CBV 5356, SRV 45 (buffer 14, texture 31, null 0, unknown 0), UAV 18 (buffer 0, texture 18, unknown 0), sampler 0; descriptor copy calls 9604 moving 41602 descriptors
+queues used this frame:
+  queue 0000018852bb37d0 type unknown: ExecuteCommandLists 13 (62 lists), Signal 29, Wait 23, UpdateTileMappings 0
+  queue 0000018852bdaf70 type unknown: ExecuteCommandLists 3 (3 lists), Signal 6, Wait 9, UpdateTileMappings 0
+  queue 0000018852be1670 type unknown: ExecuteCommandLists 6 (6 lists), Signal 12, Wait 6, UpdateTileMappings 0
+
+== 2. passes (PIX event nesting; '(no marker)' = outside any event). Per pass: draws, dispatches (thread groups), ExecuteIndirect, copies, barriers
+  (no marker)                                                  draws   4108 | disp    88 (groups 188275) | indirect  165 | copies  254 | barriers  1167
+  (1 distinct pass paths)
+
+== 3. draw calls by target: viewport WxH | first render target WxH | color targets | depth | which pass. Shows which draws are screen-sized and which are not
+  vp  1280x720   rt  1280x720   color 3 depth 1 | draws   2027 inst    4397 idx    2586324 vtx         0 | (no marker)
+  vp  2048x2048  rt  2048x2048  color 0 depth 1 | draws    870 inst    2082 idx     987036 vtx         0 | (no marker)
+  vp  1280x720   rt  1280x720   color 0 depth 1 | draws    378 inst    1193 idx     569022 vtx         6 | (no marker)
+  vp  1280x720   rt  1280x720   color 4 depth 1 | draws    311 inst     730 idx    1078068 vtx         0 | (no marker)
+  vp  1024x1024  rt  1024x1024  color 0 depth 1 | draws    144 inst     249 idx     247614 vtx         0 | (no marker)
+  vp  1024x1024  rt  2048x2048  color 1 depth 0 | draws     78 inst      78 idx       2100 vtx       180 | (no marker)
+  vp   512x512   rt   512x512   color 0 depth 1 | draws     51 inst      51 idx      57222 vtx         0 | (no marker)
+  vp  1280x720   rt  1280x720   color 1 depth 1 | draws     45 inst      46 idx     432318 vtx         7 | (no marker)
+  vp  1920x1080  rt  1920x1080  color 1 depth 0 | draws     32 inst      32 idx          6 vtx       201 | (no marker)
+  vp    28x28    rt    32x32    color 1 depth 0 | draws     24 inst      24 idx          0 vtx       144 | (no marker)
+  vp   350x285   rt   350x285   color 1 depth 0 | draws     22 inst      22 idx          6 vtx       192 | (no marker)
+  vp    64x64    rt  2048x2048  color 1 depth 0 | draws     15 inst      15 idx        888 vtx       264 | (no marker)
+  vp   276x280   rt   276x280   color 1 depth 0 | draws     13 inst      13 idx        156 vtx        90 | (no marker)
+  vp    28x28    rt    64x64    color 1 depth 0 | draws      6 inst       6 idx          0 vtx        36 | (no marker)
+  vp   258x168   rt   258x168   color 1 depth 0 | draws      6 inst       6 idx        186 vtx        42 | (no marker)
+  vp  1280x720   rt  1280x720   color 1 depth 0 | draws      5 inst       5 idx          0 vtx        15 | (no marker)
+  vp   256x256   rt  2048x2048  color 1 depth 0 | draws      5 inst       5 idx          0 vtx        66 | (no marker)
+  vp    16x8     rt   512x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        12 | (no marker)
+  vp    32x16    rt   512x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        12 | (no marker)
+  vp    32x32    rt  2048x2048  color 1 depth 0 | draws      4 inst       4 idx        150 vtx        60 | (no marker)
+  vp    64x32    rt   512x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        12 | (no marker)
+  vp   512x256   rt   512x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        12 | (no marker)
+  vp   256x128   rt   512x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        12 | (no marker)
+  vp   252x138   rt   256x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        24 | (no marker)
+  vp   128x64    rt   512x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        12 | (no marker)
+  vp   226x226   rt   256x256   color 1 depth 0 | draws      4 inst       4 idx          0 vtx        42 | (no marker)
+  vp  1024x640   rt  1024x640   color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp    64x40    rt    64x40    color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp    16x10    rt    16x10    color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp    32x20    rt    32x20    color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp   128x80    rt   128x80    color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp   128x128   rt   128x128   color 1 depth 0 | draws      2 inst       2 idx          0 vtx         8 | (no marker)
+  vp    60x58    rt    64x64    color 1 depth 0 | draws      2 inst       2 idx          0 vtx        12 | (no marker)
+  vp  1024x1024  rt  1024x1024  color 3 depth 1 | draws      2 inst       2 idx      20943 vtx         0 | (no marker)
+  vp    60x60    rt    64x64    color 1 depth 0 | draws      2 inst       2 idx          0 vtx        12 | (no marker)
+  vp   256x256   rt   256x256   color 1 depth 0 | draws      2 inst       2 idx       5172 vtx         0 | (no marker)
+  vp   640x720   rt   640x720   color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp   256x160   rt   256x160   color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp   512x320   rt   512x320   color 1 depth 0 | draws      2 inst       2 idx          0 vtx         6 | (no marker)
+  vp   640x360   rt   640x360   color 2 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   640x360   rt   640x360   color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   512x512   rt   512x512   color 2 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   640x360   rt   640x360   color 3 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   240x135   rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp  1280x720   rt  1280x720   color 2 depth 1 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   480x270   rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   120x67    rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp  1640x1650  rt  2048x2048  color 1 depth 0 | draws      1 inst       1 idx          0 vtx      6225 | (no marker)
+  vp  1920x1080  rt     0x0     color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp  1920x1080  rt  1920x1080  color 0 depth 1 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp     8x5     rt     8x5     color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp  1920x1080  rt  1920x1080  color 1 depth 1 | draws      1 inst       1 idx         63 vtx         0 | (no marker)
+  vp   960x540   rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+
+== 4. dispatch shapes (thread groups x y z), count | pass
+      1 x 1     x 1     x12    | (no marker)
+    120 x 68    x 1     x6     | (no marker)
+     15 x 9     x 1     x5     | (no marker)
+     16 x 16    x 1     x4     | (no marker)
+     10 x 6     x 1     x4     | (no marker)
+     40 x 23    x 1     x4     | (no marker)
+     64 x 64    x 1     x3     | (no marker)
+     80 x 45    x 1     x3     | (no marker)
+    160 x 90    x 1     x3     | (no marker)
+      1 x 4     x 1     x3     | (no marker)
+      1 x 2     x 1     x3     | (no marker)
+     20 x 12    x 1     x2     | (no marker)
+     60 x 34    x 1     x2     | (no marker)
+    146 x 1     x 1     x2     | (no marker)
+     30 x 17    x 1     x2     | (no marker)
+     27 x 1     x 1     x2     | (no marker)
+   1964 x 1     x 1     x2     | (no marker)
+     10 x 6     x 16    x2     | (no marker)
+     16 x 16    x 16    x2     | (no marker)
+      8 x 8     x 8     x2     | (no marker)
+      8 x 7     x 8     x2     | (no marker)
+      8 x 2     x 8     x2     | (no marker)
+      5 x 3     x 1     x2     | (no marker)
+   2352 x 1     x 1     x1     | (no marker)
+      1 x 7     x 8     x1     | (no marker)
+   1785 x 1     x 1     x1     | (no marker)
+   1736 x 1     x 1     x1     | (no marker)
+   1018 x 1     x 1     x1     | (no marker)
+    240 x 135   x 1     x1     | (no marker)
+      1 x 8     x 8     x1     | (no marker)
+      2 x 2     x 64    x1     | (no marker)
+    128 x 1     x 1     x1     | (no marker)
+      3 x 1     x 1     x1     | (no marker)
+      8 x 8     x 1     x1     | (no marker)
+     32 x 32    x 1     x1     | (no marker)
+     10 x 6     x 8     x1     | (no marker)
+     20 x 12    x 16    x1     | (no marker)
+
+== 5. ExecuteIndirect: pass | command signature | calls | average max-count | with GPU-written count buffer
+  (no marker) | sig#1 [no addresses] | calls 2 avg-max 1 count-buffer 0
+  (no marker) | sig#2 [no addresses] | calls 127 avg-max 1 count-buffer 0
+  (no marker) | sig#0 [no addresses] | calls 36 avg-max 1 count-buffer 0
+
+== 6. all command signatures created by the game (3)
+  sig#0 stride 12, no root signature: DISPATCH
+  sig#1 stride 16, no root signature: DRAW
+  sig#2 stride 20, no root signature: DRAW_INDEXED
+
+== 7. root signatures: created 4; used this frame (set calls):
+     42 x compute  0000018852bd5ee0: 14 params: T[C14] T[S8] T[S24] T[S22] T[S39] T[U19] T[M8] T[M8] T[S*@1] T[S*@2] T[S*@3] T[S*@4] T[S*@5] T[S*@100] | static samplers 0, flags 0x0, big/unbounded ranges 6
+     42 x graphics 0000018852f0c180: 36 params: T[C4] T[C1] T[C2] T[C1] T[C6] T[S8] T[S24] T[S22] T[S39] T[S34] T[U19] T[M8] T[M8] T[S*@1] T[S*@2] T[S*@3] T[S*@4] T[S*@5] T[C4] T[C1] T[C2] T[C1] T[C6] T[S8] T[S24] T[S22] T[S39] T[S34] T[U19] T[M8] T[M8] T[S*@1] T[S*@2] T[S*@3] T[S*@4] T[S*@5] | static samplers 0, flags 0x1, big/unbounded ranges 10
+      4 x compute  000001a9507ec8b0: 3 params: T[U128] T[S128] cbv | static samplers 2, flags 0x0, big/unbounded ranges 0
+      2 x compute  000001a95111d3d0: 4 params: T[U128] T[S128] cbv cbv | static samplers 2, flags 0x0, big/unbounded ranges 0
+
+== 8. resources created (committed 2523, placed 57639, reserved 0; see note 2)
+  kind      heap      type     flags  |  count      MB   | touched this frame: count   MB
+  committed default   buffer   -      |      92     129.0 |       8      73.6
+  committed default   buffer   UAV    |      32     276.0 |       7     121.4
+  committed default   texture  -      |    1353     501.2 |       4       0.2
+  committed default   texture  RT/DS  |     146     329.8 |      44     176.0
+  committed default   texture  UAV    |      32     100.0 |      16      33.7
+  committed upload    buffer   -      |     349     461.3 |      57     227.9
+  placed    default   buffer   -      |    1471      22.6 |     132       1.0
+  placed    default   buffer   UAV    |     162      27.0 |      60      13.7
+  placed    default   texture  -      |   13637     110.6 |       8       7.2
+  placed    default   texture  RT/DS  |     275    1133.7 |      92     332.7
+  placed    default   texture  UAV    |      61     134.7 |      22      33.2
+  placed    upload    buffer   -      |   11500     319.7 |     882      39.8
+  placed    readback  buffer   -      |       5       1.1 |       0       0.0
+  placed    custom/?  buffer   -      |     134      19.8 |       0       0.0
+  default-heap resources by size: <64KB 15264 (82 MB), <1MB 1559 (398 MB), <16MB 411 (1600 MB), <64MB 26 (573 MB), >=64MB 1 (112 MB)
+  resources touched this frame by: barrier 292 (708 MB), render-target bind 76 (288 MB), raw GPU address 958 (151 MB), descriptor write 30 (259 MB), copy 149 (283 MB)
+  largest default-heap / reserved resources:
+        112.0 MB committed buffer  117440512x1     x1    mips 1  UNKNOWN            samples 1 flags UAV          touched barrier 
+         60.0 MB committed buffer  62914560x1     x1    mips 1  UNKNOWN            samples 1 flags UAV          touched no
+         48.0 MB committed buffer  50331648x1     x1    mips 1  UNKNOWN            samples 1 flags UAV          touched no
+         32.0 MB committed buffer  33554432x1     x1    mips 1  UNKNOWN            samples 1 flags -            touched addr 
+         31.6 MB placed    tex2d    1920x1080  x4    mips 1  fmt42              samples 1 flags RT UAV       touched no
+         24.0 MB placed    tex2d    2048x2048  x3    mips 1  fmt53              samples 1 flags DS           touched no
+         24.0 MB committed buffer  25165824x1     x1    mips 1  UNKNOWN            samples 1 flags -            touched addr 
+         24.0 MB placed    tex2d    2048x2048  x3    mips 1  fmt53              samples 1 flags DS           touched barrier rt 
+         21.3 MB committed tex2d     512x256   x32   mips 6  R11G11B10_FLOAT    samples 1 flags RT UAV       touched barrier rt 
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched no
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched no
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched no
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched no
+         16.0 MB committed tex2d    4096x4096  x1    mips 1  fmt99              samples 1 flags -            touched no
+         16.0 MB committed tex2d    2048x2048  x2    mips 1  fmt53              samples 1 flags UAV          touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB placed    tex2d    2048x2048  x1    mips 1  R11G11B10_FLOAT    samples 1 flags RT UAV       touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x2    mips 1  fmt53              samples 1 flags UAV          touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched barrier rt 
+         16.0 MB placed    tex2d    2048x2048  x1    mips 1  R11G11B10_FLOAT    samples 1 flags RT UAV       touched barrier 
+         16.0 MB committed tex2d    4096x4096  x1    mips 1  fmt99              samples 1 flags -            touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched barrier rt 
+         16.0 MB committed tex2d    4096x4096  x1    mips 1  fmt99              samples 1 flags -            touched no
+         16.0 MB placed    tex2d    2048x2048  x1    mips 1  R11G11B10_FLOAT    samples 1 flags RT UAV       touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags UAV          touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags UAV          touched barrier desc/copy
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched barrier 
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB committed tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB committed tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched barrier 
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched barrier rt 
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched barrier desc/copy
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched barrier rt desc/copy
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+
+== 9. timeline of the largest command lists (raw command order; useful when the game writes no PIX events)
+ list 000001ab0ac2e390: draws 612 dispatches 0 indirect 0, 4 events
+   RT 1280x720 colors 3 depth 1 x1
+   copy (buffer) x1
+   barrier call x1
+   draw x612
+ list 000001ab0b6a5360: draws 426 dispatches 0 indirect 0, 6 events
+   RT 2048x2048 colors 0 depth 1 x1
+   copy (buffer) x1
+   barrier call x1
+   draw x426
+   RT 0x0 colors 0 depth 0 x1
+   barrier call x1
+ list 000001ab0b862760: draws 396 dispatches 0 indirect 0, 5 events
+   RT 1280x720 colors 3 depth 1 x1
+   copy (buffer) x1
+   barrier call x1
+   draw x396
+   barrier call x1
+ list 000001ab0b7db2b0: draws 376 dispatches 0 indirect 0, 6 events
+   barrier call x3
+   RT 1280x720 colors 0 depth 1 x1
+   copy (buffer) x1
+   barrier call x1
+   draw x376
+   barrier call x1
+
+== 10. descriptors (heap contents are read when the report is written, a moment after the traced frame)
+tracked: 15 descriptor heaps, 2028805 descriptor writes, 24639081 descriptors copied, 0 operations on heaps the hook did not see (created before it)
+heaps with content:
+  heap 2 CBV/SRV/UAV size 163840, filled 83789: textures 14986 (612 MB), buffers 13506 (1220 MB), render-target/UAV/depth textures 494 (1597 MB), unknown 0
+  heap 4 CBV/SRV/UAV shader-visible size 1000000, filled 336323: textures 13733 (333 MB), buffers 1852 (634 MB), render-target/UAV/depth textures 196 (535 MB), unknown 0
+  heap 10 CBV/SRV/UAV size 512, filled 35: textures 4 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 25 (132 MB), unknown 0
+  heap 11 CBV/SRV/UAV size 512, filled 38: textures 0 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 23 (125 MB), unknown 0
+  heap 12 CBV/SRV/UAV shader-visible size 512, filled 38: textures 0 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 23 (125 MB), unknown 0
+  heap 13 CBV/SRV/UAV shader-visible size 102400, filled 51209: textures 10 (5 MB), buffers 0 (0 MB), render-target/UAV/depth textures 33 (185 MB), unknown 0
+reached through the BOUNDED part of descriptor tables this frame (10254 graphics + 582 compute table sets): textures 163 (37 MB), buffers 1125 (584 MB), render-target/UAV/depth textures 179 (574 MB), unknown 0
+unbounded (bindless) tables bound this frame: heap, start index, times set -> what lies from that index to the end of the heap
+  heap 4 start 967232 x630: region 32768 descriptors, filled 13706: textures 13706 (309 MB), buffers 0 (0 MB), render-target/UAV/depth textures 0 (0 MB), unknown 0
+union of everything reachable through unbounded tables: textures 13706 (309 MB), buffers 0 (0 MB), render-target/UAV/depth textures 0 (0 MB), unknown 0
+textures reachable BOTH directly and through bindless: 141 (25 MB)
+per root parameter (parameter text, sets this frame, average filled descriptors, textures and buffers per set, average texture MB per set):
+  rs 0000018852f0c180 param  2 T[C2]              sets   3252 | filled 1.1 | textures 0.0 buffers 1.1 | texture MB 0.00
+  rs 0000018852f0c180 param 19 T[C1]              sets   1449 | filled 1.0 | textures 0.0 buffers 1.0 | texture MB 0.00
+  rs 0000018852f0c180 param  3 T[C1]              sets   1303 | filled 1.0 | textures 0.0 buffers 1.0 | texture MB 0.00
+  rs 0000018852f0c180 param 21 T[C1]              sets   1216 | filled 1.0 | textures 0.0 buffers 1.0 | texture MB 0.00
+  rs 0000018852f0c180 param 23 T[S8]              sets    441 | filled 2.3 | textures 0.6 buffers 1.7 | texture MB 0.84
+  rs 0000018852f0c180 param  1 T[C1]              sets    389 | filled 0.9 | textures 0.0 buffers 0.9 | texture MB 0.00
+  rs 0000018852f0c180 param  4 T[C6]              sets    310 | filled 3.2 | textures 0.0 buffers 3.2 | texture MB 0.00
+  rs 0000018852f0c180 param 18 T[C4]              sets    233 | filled 3.1 | textures 0.0 buffers 3.1 | texture MB 0.00
+  rs 0000018852f0c180 param 26 T[S39]             sets    178 | filled 4.8 | textures 4.8 buffers 0.0 | texture MB 4.85
+  rs 0000018852f0c180 param 29 T[M8]              sets    161 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 11 T[M8]              sets    129 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param  8 T[S39]             sets    123 | filled 8.7 | textures 8.1 buffers 0.6 | texture MB 6.25
+  rs 0000018852bd5ee0 param  1 T[S8]              sets     95 | filled 3.5 | textures 2.0 buffers 1.5 | texture MB 5.11
+  rs 0000018852bd5ee0 param  0 T[C14]             sets     91 | filled 4.3 | textures 0.0 buffers 4.3 | texture MB 0.00
+  rs 0000018852bd5ee0 param  5 T[U19]             sets     90 | filled 2.3 | textures 1.2 buffers 1.0 | texture MB 3.33
+  rs 0000018852f0c180 param  0 T[C4]              sets     86 | filled 2.4 | textures 0.0 buffers 2.4 | texture MB 0.00
+  rs 0000018852f0c180 param 20 T[C2]              sets     85 | filled 0.7 | textures 0.0 buffers 0.7 | texture MB 0.00
+  rs 0000018852f0c180 param 25 T[S22]             sets     47 | filled 5.7 | textures 4.1 buffers 1.5 | texture MB 32.54
+  rs 0000018852f0c180 param 24 T[S24]             sets     44 | filled 0.4 | textures 0.3 buffers 0.2 | texture MB 1.08
+  rs 0000018852f0c180 param  6 T[S24]             sets     44 | filled 0.9 | textures 0.0 buffers 0.9 | texture MB 0.00
+  rs 0000018852f0c180 param  7 T[S22]             sets     44 | filled 4.6 | textures 3.3 buffers 1.3 | texture MB 26.95
+  rs 0000018852f0c180 param 31 T[S*@1]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 32 T[S*@2]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 33 T[S*@3]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 34 T[S*@4]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 35 T[S*@5]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 13 T[S*@1]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 17 T[S*@5]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 16 T[S*@4]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 14 T[S*@2]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852bd5ee0 param  8 T[S*@1]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param 15 T[S*@3]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852bd5ee0 param  9 T[S*@2]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852bd5ee0 param 10 T[S*@3]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852bd5ee0 param 12 T[S*@5]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852bd5ee0 param 11 T[S*@4]            sets     42 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param  5 T[S8]              sets     41 | filled 0.2 | textures 0.1 buffers 0.1 | texture MB 0.06
+  rs 0000018852f0c180 param 28 T[U19]             sets     38 | filled 0.1 | textures 0.1 buffers 0.0 | texture MB 1.11
+  rs 0000018852f0c180 param 12 T[M8]              sets     38 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+  rs 0000018852f0c180 param  9 T[S34]             sets     37 | filled 0.0 | textures 0.0 buffers 0.0 | texture MB 0.00
+sampled draws (every 8th, 513): textures reachable directly per draw p50 8 p90 12 max 19 p99 14; texture KB per draw p50 23744 p90 24196 max 40261; buffers per draw p50 10; draws with no direct texture 30

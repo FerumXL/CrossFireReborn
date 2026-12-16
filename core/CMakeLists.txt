@@ -182,6 +182,15 @@ add_executable(CrossFireDx12TraceTest
 target_link_libraries(CrossFireDx12TraceTest PRIVATE d3d12 dxgi user32)
 add_dependencies(CrossFireDx12TraceTest CrossFireDx12Hook)
 
+# Multi-GPU layer, step 1 (scaffold): DLL injected into an unchanged DX12 program + launcher
+add_library(CrossFireMgpuLayer SHARED mgpulayer/MgpuLayer.cpp)
+set_target_properties(CrossFireMgpuLayer PROPERTIES PREFIX "" OUTPUT_NAME "CrossFireMgpuLayer")
+target_link_libraries(CrossFireMgpuLayer PRIVATE dxgi user32)
+add_executable(CrossFireLayerRun mgpulayer/LayerRun.cpp)
+if(MINGW)
+    target_link_options(CrossFireLayerRun PRIVATE -municode)
+endif()
+
 add_executable(CrossFireLinkProbe
     tests/link_probe.cpp
 )
@@ -270,6 +279,8 @@ if(MINGW)
     target_link_options(CrossFireDx12SceneM1 PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SceneM3 PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12LdaProbe PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireMgpuLayer PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(CrossFireLayerRun PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SceneM2 PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12SplitTest PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_options(CrossFireDx12Hook PRIVATE -static -static-libgcc -static-libstdc++)

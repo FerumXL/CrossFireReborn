@@ -33,3 +33,8 @@ scene_m2_*.png
 dx12_scene_m2_report.txt
 dx12_scene_m2_single_report.txt
 m2_*.txt
+
+# RenderDoc (downloaded, restore separately)
+tools/renderdoc/
+tools/renderdoc_dl/
+tools/redgraph_dl/
