@@ -22,7 +22,10 @@ int wmain(int argc, wchar_t** argv) {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+    std::wstring workDir = argv[2];
+    const size_t slash = workDir.find_last_of(L"\\/");
+    workDir = slash == std::wstring::npos ? L"" : workDir.substr(0, slash);   // games expect their own folder as the working directory
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, workDir.empty() ? nullptr : workDir.c_str(), &si, &pi)) {
         std::fwprintf(stderr, L"CreateProcess failed: %lu\n", GetLastError());
         return 3;
     }
