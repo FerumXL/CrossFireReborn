@@ -1,0 +1,207 @@
+main view size (colour passes with the most draws): 1920x1080, 492 draws
+D3D11 trace window of 80 ms (about 1-3 frames)
+frame: 1140 draws, 356 dispatches, 196 passes, copies 0 (0.0 MB read), UpdateSubresource 208 (1.4 MB)
+resources created since the hook (cumulative, releases not tracked): buffers 255 (84.3 MB), textures 984 (928.8 MB)
+sampled textures: 68, 145.0 MB; used by exactly one (pass, material) pair: 0.0 MB (0%); geometry buffers touched: 30, 5.6 MB
+
+passes (render target size/format, draws, dispatches, distinct materials, texture bytes sampled, geometry bytes):
+  #0 0x0 fmt0 nrt0: 0 draws, 4 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #1 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #2 1920x1080 fmt19 nrt0: 75 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 0.4 MB
+  #3 1920x1080 fmt33 nrt2: 4 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.0 MB   <- main view
+  #4 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #5 1920x1080 fmt27 nrt4: 79 draws, 0 disp, 8 materials, 40 textures 25.8 MB, geometry 4.4 MB   <- main view
+  #6 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 2 textures 15.8 MB, geometry 0.0 MB
+  #7 960x540 fmt19 nrt0: 1 draws, 11 disp, 1 materials, 2 textures 19.8 MB, geometry 0.0 MB
+  #8 1920x1080 fmt33 nrt1: 1 draws, 2 disp, 1 materials, 1 textures 11.9 MB, geometry 0.0 MB   <- main view
+  #9 1920x1080 fmt27 nrt1: 0 draws, 10 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #10 4096x4096 fmt53 nrt0: 67 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.4 MB
+  #11 1920x1080 fmt9 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #12 1920x1080 fmt27 nrt1: 0 draws, 6 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #13 1920x1080 fmt26 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #14 1920x1080 fmt27 nrt1: 0 draws, 28 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #15 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #16 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #17 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 5 textures 41.8 MB, geometry 0.0 MB   <- main view
+  #18 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 4 textures 33.9 MB, geometry 0.0 MB
+  #19 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 29.9 MB, geometry 0.0 MB   <- main view
+  #20 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #21 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #22 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #23 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #24 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #25 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #26 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #27 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #28 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #29 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #30 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #31 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #32 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #33 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #34 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #35 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #36 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #37 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #38 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #39 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #40 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #41 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #42 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #43 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #44 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 4 textures 35.6 MB, geometry 0.0 MB   <- main view
+  #45 1920x1080 fmt27 nrt1: 0 draws, 22 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #46 1920x1080 fmt27 nrt1: 1 draws, 0 disp, 1 materials, 5 textures 8.2 MB, geometry 0.0 MB   <- main view
+  #47 1920x1080 fmt27 nrt1: 25 draws, 0 disp, 12 materials, 13 textures 4.9 MB, geometry 0.1 MB   <- main view
+  #48 0x0 fmt0 nrt1: 1 draws, 0 disp, 1 materials, 3 textures 7.9 MB, geometry 1.1 MB
+  #49 1920x1080 fmt27 nrt1: 0 draws, 4 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #50 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #51 1920x1080 fmt19 nrt0: 75 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 0.4 MB
+  #52 1920x1080 fmt33 nrt2: 4 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.0 MB   <- main view
+  #53 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #54 1920x1080 fmt27 nrt4: 79 draws, 0 disp, 8 materials, 40 textures 25.8 MB, geometry 4.4 MB   <- main view
+  #55 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 2 textures 15.8 MB, geometry 0.0 MB
+  #56 960x540 fmt19 nrt0: 1 draws, 11 disp, 1 materials, 2 textures 19.8 MB, geometry 0.0 MB
+  #57 1920x1080 fmt33 nrt1: 1 draws, 2 disp, 1 materials, 1 textures 11.9 MB, geometry 0.0 MB   <- main view
+  #58 1920x1080 fmt27 nrt1: 0 draws, 10 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #59 4096x4096 fmt53 nrt0: 67 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.4 MB
+  #60 1920x1080 fmt9 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #61 1920x1080 fmt27 nrt1: 0 draws, 6 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #62 1920x1080 fmt26 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #63 1920x1080 fmt27 nrt1: 0 draws, 28 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #64 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #65 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #66 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 5 textures 41.8 MB, geometry 0.0 MB   <- main view
+  #67 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 4 textures 33.9 MB, geometry 0.0 MB
+  #68 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 29.9 MB, geometry 0.0 MB   <- main view
+  #69 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #70 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #71 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #72 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #73 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #74 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #75 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #76 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #77 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #78 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #79 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #80 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #81 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #82 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #83 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #84 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #85 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #86 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #87 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #88 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #89 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #90 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #91 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #92 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #93 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 4 textures 35.6 MB, geometry 0.0 MB   <- main view
+  #94 1920x1080 fmt27 nrt1: 0 draws, 22 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #95 1920x1080 fmt27 nrt1: 1 draws, 0 disp, 1 materials, 5 textures 8.2 MB, geometry 0.0 MB   <- main view
+  #96 1920x1080 fmt27 nrt1: 25 draws, 0 disp, 12 materials, 13 textures 4.9 MB, geometry 0.1 MB   <- main view
+  #97 0x0 fmt0 nrt1: 1 draws, 0 disp, 1 materials, 3 textures 7.9 MB, geometry 1.1 MB
+  #98 1920x1080 fmt27 nrt1: 0 draws, 4 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #99 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #100 1920x1080 fmt19 nrt0: 75 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 0.4 MB
+  #101 1920x1080 fmt33 nrt2: 4 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.0 MB   <- main view
+  #102 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #103 1920x1080 fmt27 nrt4: 79 draws, 0 disp, 8 materials, 40 textures 25.8 MB, geometry 4.4 MB   <- main view
+  #104 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 2 textures 15.8 MB, geometry 0.0 MB
+  #105 960x540 fmt19 nrt0: 1 draws, 11 disp, 1 materials, 2 textures 19.8 MB, geometry 0.0 MB
+  #106 1920x1080 fmt33 nrt1: 1 draws, 2 disp, 1 materials, 1 textures 11.9 MB, geometry 0.0 MB   <- main view
+  #107 1920x1080 fmt27 nrt1: 0 draws, 10 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #108 4096x4096 fmt53 nrt0: 67 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.4 MB
+  #109 1920x1080 fmt9 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #110 1920x1080 fmt27 nrt1: 0 draws, 6 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #111 1920x1080 fmt26 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #112 1920x1080 fmt27 nrt1: 0 draws, 28 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #113 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #114 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #115 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 5 textures 41.8 MB, geometry 0.0 MB   <- main view
+  #116 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 4 textures 33.9 MB, geometry 0.0 MB
+  #117 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 29.9 MB, geometry 0.0 MB   <- main view
+  #118 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #119 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #120 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #121 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #122 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #123 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #124 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #125 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #126 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #127 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #128 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #129 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #130 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #131 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #132 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #133 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #134 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #135 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #136 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #137 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #138 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #139 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #140 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #141 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #142 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 4 textures 35.6 MB, geometry 0.0 MB   <- main view
+  #143 1920x1080 fmt27 nrt1: 0 draws, 22 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #144 1920x1080 fmt27 nrt1: 1 draws, 0 disp, 1 materials, 5 textures 8.2 MB, geometry 0.0 MB   <- main view
+  #145 1920x1080 fmt27 nrt1: 25 draws, 0 disp, 12 materials, 13 textures 4.9 MB, geometry 0.1 MB   <- main view
+  #146 0x0 fmt0 nrt1: 1 draws, 0 disp, 1 materials, 3 textures 7.9 MB, geometry 1.1 MB
+  #147 1920x1080 fmt27 nrt1: 0 draws, 4 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #148 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #149 1920x1080 fmt19 nrt0: 75 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 0.4 MB
+  #150 1920x1080 fmt33 nrt2: 4 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.0 MB   <- main view
+  #151 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #152 1920x1080 fmt27 nrt4: 79 draws, 0 disp, 8 materials, 40 textures 25.8 MB, geometry 4.4 MB   <- main view
+  #153 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 2 textures 15.8 MB, geometry 0.0 MB
+  #154 960x540 fmt19 nrt0: 1 draws, 11 disp, 1 materials, 2 textures 19.8 MB, geometry 0.0 MB
+  #155 1920x1080 fmt33 nrt1: 1 draws, 2 disp, 1 materials, 1 textures 11.9 MB, geometry 0.0 MB   <- main view
+  #156 1920x1080 fmt27 nrt1: 0 draws, 10 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #157 4096x4096 fmt53 nrt0: 67 draws, 0 disp, 1 materials, 0 textures 0.0 MB, geometry 4.4 MB
+  #158 1920x1080 fmt9 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #159 1920x1080 fmt27 nrt1: 0 draws, 6 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #160 1920x1080 fmt26 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #161 1920x1080 fmt27 nrt1: 0 draws, 28 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #162 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #163 1920x1080 fmt27 nrt1: 0 draws, 1 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #164 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 5 textures 41.8 MB, geometry 0.0 MB   <- main view
+  #165 1920x1080 fmt19 nrt0: 1 draws, 0 disp, 1 materials, 4 textures 33.9 MB, geometry 0.0 MB
+  #166 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 29.9 MB, geometry 0.0 MB   <- main view
+  #167 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #168 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #169 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #170 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #171 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #172 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #173 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #174 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #175 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #176 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #177 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #178 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #179 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #180 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #181 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #182 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #183 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #184 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #185 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #186 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #187 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #188 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 32.6 MB, geometry 0.0 MB
+  #189 960x540 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB
+  #190 1920x1080 fmt26 nrt1: 1 draws, 0 disp, 1 materials, 4 textures 24.0 MB, geometry 0.0 MB   <- main view
+  #191 1920x1080 fmt26 nrt1: 2 draws, 0 disp, 2 materials, 4 textures 35.6 MB, geometry 0.0 MB   <- main view
+  #192 1920x1080 fmt27 nrt1: 0 draws, 22 disp, 0 materials, 0 textures 0.0 MB, geometry 0.0 MB
+  #193 1920x1080 fmt27 nrt1: 1 draws, 0 disp, 1 materials, 5 textures 8.2 MB, geometry 0.0 MB   <- main view
+  #194 1920x1080 fmt27 nrt1: 25 draws, 0 disp, 12 materials, 13 textures 4.9 MB, geometry 0.1 MB   <- main view
+  #195 0x0 fmt0 nrt1: 1 draws, 0 disp, 1 materials, 3 textures 7.9 MB, geometry 1.1 MB
+
+main view: 42 materials, 64 textures 114.0 MB; textures used by exactly one material: 20.4 MB (18%); used by 2-4 materials: 27.8 MB; used by more than 4: 65.8 MB
+
+2-way split of the screen-size passes by material (greedy): 42 materials, draws 294 / 198, textures needed by card A 94.7 MB, card B 94.4 MB, together 189.1 MB, union 114.0 MB -> duplication factor 1.66

@@ -515,6 +515,33 @@ void repatchAll() {   // only reports: does an object still use our vtable copy?
     LeaveCriticalSection(&g_cs);
 }
 
+FARPROC(WINAPI* g_oGetProc)(HMODULE, LPCSTR) = nullptr;
+FARPROC WINAPI hGetProcAddress(HMODULE m, LPCSTR name) {
+    FARPROC r = g_oGetProc(m, name);
+    if (r && reinterpret_cast<uintptr_t>(name) > 0xFFFF) {
+        if (!std::strcmp(name, "D3D11CreateDevice") && r != reinterpret_cast<FARPROC>(&hCreateDevice)) { g_oCreateDev = reinterpret_cast<CreateDevFn>(r); logf("GetProcAddress(D3D11CreateDevice) redirected"); return reinterpret_cast<FARPROC>(&hCreateDevice); }
+        if (!std::strcmp(name, "D3D11CreateDeviceAndSwapChain") && r != reinterpret_cast<FARPROC>(&hCreateDeviceSw)) { g_oCreateDevSw = reinterpret_cast<CreateDevSwFn>(r); logf("GetProcAddress(D3D11CreateDeviceAndSwapChain) redirected"); return reinterpret_cast<FARPROC>(&hCreateDeviceSw); }
+    }
+    return r;
+}
+// UnityPlayer.dll is loaded after this DLL (it imports winmm.dll): wait for it, then patch its GetProcAddress import
+DWORD WINAPI unityThread(LPVOID) {
+    logf("unityThread started");
+    for (int i = 0; i < 6000; ++i) {
+        HMODULE u = GetModuleHandleW(L"UnityPlayer.dll");
+        if (u) {
+            logf("UnityPlayer.dll found at %p", static_cast<void*>(u));
+            Sleep(300);   // let the loader finish binding the imports of UnityPlayer.dll first
+            void* o = nullptr;
+            if (patchImport(u, "KERNEL32.dll", "GetProcAddress", reinterpret_cast<void*>(&hGetProcAddress), &o)) { g_oGetProc = reinterpret_cast<decltype(g_oGetProc)>(o); logf("UnityPlayer.dll: GetProcAddress import redirected"); }
+            else logf("UnityPlayer.dll: GetProcAddress import not found");
+            return 0;
+        }
+        Sleep(10);
+    }
+    return 0;
+}
+
 DWORD WINAPI initThread(LPVOID) {
     wchar_t base[MAX_PATH]{};
     GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
@@ -524,6 +551,7 @@ DWORD WINAPI initThread(LPVOID) {
     char e[32];
     if (GetEnvironmentVariableA("CFR_DX11_WINDOW_MS", e, sizeof(e))) { long v = std::atol(e); if (v >= 5 && v <= 5000) g_windowMs = static_cast<DWORD>(v); }
     g_trigger = dir + L"\\dx11_trace_now.txt";
+    if (HANDLE ut = CreateThread(nullptr, 0, unityThread, nullptr, 0, nullptr)) CloseHandle(ut);
     logf("Dx11Trace loaded, window %lu ms, trigger file %ls", static_cast<unsigned long>(g_windowMs), g_trigger.c_str());
     for (int i = 0; i < 600 && !(GetModuleHandleW(L"d3d11.dll") && GetModuleHandleW(L"dxgi.dll")); ++i) Sleep(100);
     if (!GetModuleHandleW(L"d3d11.dll")) { logf("d3d11.dll never loaded (not a D3D11 program?)"); return 0; }
@@ -545,7 +573,7 @@ DWORD WINAPI initThread(LPVOID) {
         repatchAll();
         const LONG draws = g_hits[12] + g_hits[13] + g_hits[20] + g_hits[21];
         // automatic trigger: after 90 s in the program and at least 3000 draws in the last second (a scene is being drawn)
-        if (!g_active && !g_autoGo && GetTickCount64() - start > 90000 && GetTickCount64() >= g_nextAuto && draws - prevDraws > 3000) { g_autoGo = 1; logf("scene detected (%ld draws in the last second): tracing", draws - prevDraws); }
+        if (!g_active && !g_autoGo && GetTickCount64() - start > 90000 && GetTickCount64() >= g_nextAuto && draws - prevDraws > 1500) { g_autoGo = 1; logf("scene detected (%ld draws in the last second): tracing", draws - prevDraws); }
         prevDraws = draws;
         if (i % 5 == 0)
             logf("hits: PSSRV %ld VSSRV %ld OMRT %ld VB %ld IB %ld Draw %ld DrawIdx %ld DrawInst %ld DrawIdxInst %ld Dispatch %ld | re-patched %d",

@@ -175,3 +175,38 @@ RenderDoc в эту игру не встал (лог RenderDoc: создано �
 
 ## 16. D3D11 на двух картах: проба двух устройств (2026-12-16, CrossFire выключен)
 `CrossFireDx11TwoDevProbe` (`core/tests/dx11_two_dev_probe.cpp`): при выключенном CrossFire система видит две отдельные карты (`R9 270X`, по 2028 МБ, бюджет по 1724 МБ каждой). Два независимых устройства `ID3D11Device` на двух адаптерах создаются без ошибок (уровень 11_0). Перенос изображения 1344x756 RGBA (3,9 МБ) с устройства 1 на устройство 0 через системную память (очистка + копия в staging + ожидание + копирование ЦП + загрузка): 4,4–8,5 мс за раунд (прогрев и повторы), то есть эффективно 0,5–0,9 ГБ/с. Для G-буфера Brick Rigs (5 целей по 4 МБ + глубина, ≈24 МБ) это примерно 25–50 мс на кадр, если переносить всё; значит слою на двух устройствах D3D11 пришлось бы переносить гораздо меньше (только глубину и цвет одной цели) или конвейеризировать перенос, иначе складывание памяти съест всю скорость.
+
+## 17. D3D11 two-device layer: first prototype (synthetic scene, 2026-12-16)
+
+Code: `core/dx11layer/MgpuDx11.cpp` (layer DLL, loaded with `CrossFireLayerRun`), test scene `core/tests/dx11_scene.cpp`
+(`--objects N --texsize S --stream`). CrossFire is OFF, so the two R9 270X are two D3D11 devices.
+
+What the prototype does:
+- takes over `D3D11CreateDeviceAndSwapChain`, creates a second device on the other adapter, mirrors buffers, shaders, states, views;
+- every big immutable texture (>= 1 MB, with initial data) goes to ONE card (alternating by bytes), the other card gets a 4x4 stand-in;
+  so the texture memory is added up (measured: 2048 MB real on A, 2048 MB real on B, 11-14 MB on both);
+- a draw is routed to the card that owns the texture bound to the pixel shader; state calls go to both cards;
+- at the first copy from the back buffer (or at Present) card B's colour and depth are read back through system memory and merged
+  by depth into card A's back buffer with a full-screen pixel shader.
+
+Measured (1280x720, `--stream`: every pass reads one whole 4096x4096 texture, 48 passes per frame):
+
+| | one card | two cards through the layer |
+|---|---|---|
+| 48 textures, 4096 MB | 6.3 FPS | 15.6 FPS (17.2 steady), 2.5-2.7x |
+| 24 textures, 2048 MB | 22.7 FPS | 64.1 FPS |
+
+Per-frame cost of the second card at 1280x720: copy + read back 3.6-4.2 ms, upload 4.0-4.5 ms, merge 0.01 ms (about 8 ms); this is why a light scene
+(`--objects 48` perspective cubes, ~460 FPS on one card) gets SLOWER (55-60 FPS): the transfer is a fixed cost, so the layer only pays when a frame is heavy
+or does not fit into one card's memory.
+
+Image check: with all textures on card A the result is byte-identical to the one-card image (0 pixels differ);
+with everything on card B about 15% of pixels (checker edges, up to ~60/255) differ: card B rounds texture filtering differently
+(the same effect as in the D3D12 layer, section 10); not a layer bug.
+
+Limits of the prototype (it is a prototype for our own scene): no dynamic buffers/Map mirroring, no deferred contexts, no compute, no MRT/G-buffer,
+one depth+colour pair moved per frame, synchronous transfer, only `Draw*` entry points of the immediate context.
+The synthetic scene is not a real game; no number above is a game result.
+
+Sons Of The Forest (Unity, D3D11 level 11.1, 1920x1080; installed 2026-12-16): the observation hook works on it with the winmm proxy
+(`traces/sons_of_the_forest_dx11_trace_menu_2026-12-16.txt`, menu/loading only: 1140 draws and 356 dispatches per frame, 984 textures / 929 MB created).
