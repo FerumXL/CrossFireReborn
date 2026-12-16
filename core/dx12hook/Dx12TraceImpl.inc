@@ -862,6 +862,21 @@ void STDMETHODCALLTYPE hookQTile(ID3D12CommandQueue* q, ID3D12Resource* r, UINT 
     g_trOrigTile(q, r, n, c, s, h, nr, fl, ho, rc, f);
 }
 
+// ---- CPU-visible upload data: do the CPU-written buffers hold bindless texture indices? ------------------------------------
+std::unordered_map<uintptr_t, void*> g_trMapped;   // resource -> pointer returned by Map (removed on Unmap), guarded by g_trCs
+long long g_trMapCalls = 0;
+HRESULT(STDMETHODCALLTYPE* g_trOrigMapR)(void*, UINT, const D3D12_RANGE*, void**) = nullptr;
+void(STDMETHODCALLTYPE* g_trOrigUnmapR)(void*, UINT, const D3D12_RANGE*) = nullptr;
+HRESULT STDMETHODCALLTYPE hookMapR(void* r, UINT sub, const D3D12_RANGE* rd, void** data) {
+    HRESULT hr = g_trOrigMapR(r, sub, rd, data);
+    if (SUCCEEDED(hr) && data && *data && sub == 0) { TrLock lk; g_trMapped[reinterpret_cast<uintptr_t>(r)] = *data; ++g_trMapCalls; }
+    return hr;
+}
+void STDMETHODCALLTYPE hookUnmapR(void* r, UINT sub, const D3D12_RANGE* w) {
+    if (sub == 0) { TrLock lk; g_trMapped.erase(reinterpret_cast<uintptr_t>(r)); }
+    g_trOrigUnmapR(r, sub, w);
+}
+
 void trPatch(ID3D12Device* dev, ID3D12CommandQueue* queue) {
     void** dv = *reinterpret_cast<void***>(dev);
     void* o = nullptr;
@@ -903,6 +918,21 @@ void trPatch(ID3D12Device* dev, ID3D12CommandQueue* queue) {
             cl->Release();
         }
         al->Release();
+    }
+    {   // resource vtable (shared by all resources): Map / Unmap
+        D3D12_HEAP_PROPERTIES hp{};
+        hp.Type = D3D12_HEAP_TYPE_UPLOAD; hp.CreationNodeMask = 1; hp.VisibleNodeMask = 1;
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width = 256; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+        rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ID3D12Resource* r = nullptr;
+        if (SUCCEEDED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&r))) && r) {
+            void** rv = *reinterpret_cast<void***>(r);
+            void* oo = nullptr;
+            if (patchSlot(&rv[8], reinterpret_cast<void*>(&hookMapR), &oo)) { g_trOrigMapR = reinterpret_cast<decltype(g_trOrigMapR)>(oo); ++ok; }
+            if (patchSlot(&rv[9], reinterpret_cast<void*>(&hookUnmapR), &oo)) { g_trOrigUnmapR = reinterpret_cast<decltype(g_trOrigUnmapR)>(oo); ++ok; }
+            r->Release();
+        }
     }
     logf("frame trace: %d extra hooks installed (node count of the default adapter: %u)", ok, g_trNodeCount);
 }
@@ -1237,6 +1267,54 @@ void trWriteReport() {
         trAp(o, "sampled draws (every 8th, %llu): textures reachable directly per draw p50 %u p90 %u max %u p99 %u; texture KB per draw p50 %u p90 %u max %u; buffers per draw p50 %u; draws with no direct texture %llu\r\n",
              (unsigned long long)g_fDrawSampled, pct(g_fDrawTexCount, 0.5), pct(g_fDrawTexCount, 0.9), pct(g_fDrawTexCount, 1.0), pct(g_fDrawTexCount, 0.99), pct(g_fDrawTexKB, 0.5), pct(g_fDrawTexKB, 0.9),
              pct(g_fDrawTexKB, 1.0), pct(g_fDrawBufCount, 0.5), (unsigned long long)g_fDrawNoTex);
+    }
+
+    {   // 11: scan CPU-written upload buffers for values that look like bindless texture indices
+        const uint32_t LO = 967232, N = 32768;
+        trAp(o, "\r\n== 11. upload buffers still mapped (%zu, Map calls seen %lld): values in the bindless range [%u, %u)\r\n", g_trMapped.size(), g_trMapCalls, LO, LO + N);
+        struct Hit { uintptr_t r; uint64_t bytes, hits; uint32_t distinct; std::vector<std::pair<uint32_t, uint32_t>> strides; std::vector<std::pair<uint64_t, uint32_t>> first; };
+        std::vector<Hit> hits;
+        uint64_t scanned = 0, totalHits = 0;
+        for (auto& kv : g_trMapped) {
+            auto it = g_trRes.find(kv.first);
+            if (it == g_trRes.end() || it->second.heap != 1 || it->second.bytes < 64 || it->second.bytes > (256ull << 20) || scanned > (768ull << 20)) continue;
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (!VirtualQuery(kv.second, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || mbi.RegionSize < it->second.bytes) continue;
+            const uint32_t* a = static_cast<const uint32_t*>(kv.second);
+            const uint64_t n = it->second.bytes / 4;
+            scanned += it->second.bytes;
+            Hit h{kv.first, it->second.bytes, 0, 0, {}, {}};
+            std::vector<bool> seen(N, false);
+            uint64_t last = ~0ull;
+            std::map<uint32_t, uint32_t> sd;
+            for (uint64_t i = 0; i < n; ++i) {
+                const uint32_t v = a[i];
+                if (v < LO || v >= LO + N) continue;
+                ++h.hits;
+                if (!seen[v - LO]) { seen[v - LO] = true; ++h.distinct; }
+                if (last != ~0ull && i - last < 64) ++sd[static_cast<uint32_t>(i - last)];
+                last = i;
+                if (h.first.size() < 8) h.first.emplace_back(i, v);
+            }
+            totalHits += h.hits;
+            if (h.hits >= 8) {
+                std::vector<std::pair<uint32_t, uint32_t>> sv;
+                for (auto& x : sd) sv.emplace_back(x.second, x.first);
+                std::sort(sv.rbegin(), sv.rend());
+                for (size_t k = 0; k < sv.size() && k < 3; ++k) h.strides.emplace_back(sv[k].second, sv[k].first);
+                hits.push_back(std::move(h));
+            }
+        }
+        std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.hits > b.hits; });
+        trAp(o, "scanned %.1f MB of mapped upload buffers, %llu values in range; %zu buffers with at least 8 such values (largest first):\r\n", trMb(scanned), (unsigned long long)totalHits, hits.size());
+        for (size_t k = 0; k < hits.size() && k < 25; ++k) {
+            const Hit& h = hits[k];
+            trAp(o, "  buffer %p %.2f MB: %llu values in range, %u distinct; common gaps in dwords:", reinterpret_cast<void*>(h.r), trMb(h.bytes), (unsigned long long)h.hits, h.distinct);
+            for (auto& st : h.strides) trAp(o, " %u(x%u)", st.first, st.second);
+            trAp(o, " | first at dword offsets:");
+            for (auto& f : h.first) trAp(o, " %llu=%u", (unsigned long long)f.first, f.second - LO);
+            trAp(o, "\r\n");
+        }
     }
 
     std::string path = utf8(g_logPath);

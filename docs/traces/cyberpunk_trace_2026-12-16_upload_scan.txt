@@ -1,0 +1,195 @@
+CrossFire Reborn - DX12 frame trace
+executable: C:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe
+traced frame: after 12000 presented frames, previous frame time 16.91 ms, swap chain 1920x1080, default-adapter node count 1
+NOTES: (1) no GPU times here: the frame is described by counts, sizes and structure. (2) 'created' resources are everything the game created since the hook
+started, destroyed ones are not removed (the hook does not see releases). (3) a resource read only through descriptors written earlier (bindless heaps) is
+NOT in the 'touched' sets; only barriers, render-target binds, raw GPU addresses, descriptor writes and copies in this frame are seen.
+
+== 1. one frame, totals
+command lists closed 4 (reset 8), ExecuteCommandLists 4 calls / 8 lists
+draws 63 (indexed 24; indexed primitives-indices 6024, non-indexed vertices 495), dispatches 13 (thread groups 30256), ExecuteIndirect 0
+copies: buffer 3 (0.0 MB, of which from upload heaps 0.0 MB), texture 0, whole-resource 0
+barriers: calls 27, transitions 54, aliasing 10, UAV 13, split (begin/end) 0
+render-target binds 13, viewport sets 11
+root bindings: descriptor tables graphics 310 / compute 52; root constants calls graphics 0 (0 dwords) / compute 0 (0 dwords)
+raw GPU addresses given to the root signature: graphics CBV 0 SRV 0 UAV 0 | compute CBV 0 SRV 0 UAV 0
+vertex-buffer sets 58 (58 views), index-buffer sets 24; addresses (root + vertex + index) resolved to a known buffer 82, unresolved 0
+descriptor writes: CBV 142, SRV 4 (buffer 0, texture 4, null 0, unknown 0), UAV 0 (buffer 0, texture 0, unknown 0), sampler 0; descriptor copy calls 293 moving 2564 descriptors
+queues used this frame:
+  queue 0000026a2c7d4700 type unknown: ExecuteCommandLists 4 (8 lists), Signal 8, Wait 5, UpdateTileMappings 0
+
+== 2. passes (PIX event nesting; '(no marker)' = outside any event). Per pass: draws, dispatches (thread groups), ExecuteIndirect, copies, barriers
+  (no marker)                                                  draws     63 | disp    13 (groups 30256) | indirect    0 | copies    3 | barriers    77
+  (1 distinct pass paths)
+
+== 3. draw calls by target: viewport WxH | first render target WxH | color targets | depth | which pass. Shows which draws are screen-sized and which are not
+  vp  1920x1080  rt  1920x1080  color 1 depth 0 | draws     54 inst      54 idx       6024 vtx       456 | (no marker)
+  vp    88x112   rt   128x128   color 1 depth 0 | draws      2 inst       2 idx          0 vtx        12 | (no marker)
+  vp   612x150   rt  1024x1024  color 1 depth 0 | draws      2 inst       2 idx          0 vtx        12 | (no marker)
+  vp   120x67    rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   240x135   rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   480x270   rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp   960x540   rt  1920x1080  color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+  vp  1920x1080  rt     0x0     color 1 depth 0 | draws      1 inst       1 idx          0 vtx         3 | (no marker)
+
+== 4. dispatch shapes (thread groups x y z), count | pass
+     15 x 9     x 1     x5     | (no marker)
+    120 x 68    x 1     x3     | (no marker)
+     30 x 17    x 1     x2     | (no marker)
+     60 x 34    x 1     x2     | (no marker)
+      1 x 1     x 1     x1     | (no marker)
+
+== 5. ExecuteIndirect: pass | command signature | calls | average max-count | with GPU-written count buffer
+
+== 6. all command signatures created by the game (0)
+
+== 7. root signatures: created 2; used this frame (set calls):
+      2 x graphics 0000026a2c8949e0: (created before the hook or not parsed)
+      2 x compute  0000026a2ca9a230: (created before the hook or not parsed)
+
+== 8. resources created (committed 12136, placed 165301, reserved 0; see note 2)
+  kind      heap      type     flags  |  count      MB   | touched this frame: count   MB
+  committed default   buffer   -      |     197     166.1 |       0       0.0
+  committed default   buffer   UAV    |      77     379.2 |       0       0.0
+  committed default   texture  -      |    1769     535.1 |       0       0.0
+  committed default   texture  RT/DS  |     168     359.3 |       4       8.1
+  committed default   texture  UAV    |      30      93.0 |       0       0.0
+  committed upload    buffer   -      |     707     561.7 |       0       0.0
+  placed    default   buffer   -      |    1749      27.9 |       0       0.0
+  placed    default   buffer   UAV    |     220      30.3 |       2       0.1
+  placed    default   texture  -      |   17175     113.8 |       0       0.0
+  placed    default   texture  RT/DS  |     247    1092.4 |       3      44.8
+  placed    default   texture  UAV    |      62     117.8 |       5       5.5
+  placed    upload    buffer   -      |   16544     366.2 |      12       0.1
+  placed    custom/?  buffer   -      |     653     103.2 |       3       0.0
+  placed    custom/?  buffer   UAV    |      11       0.2 |       0       0.0
+  placed    custom/?  texture  -      |     123       2.8 |       0       0.0
+  default-heap resources by size: <64KB 19036 (98 MB), <1MB 2239 (582 MB), <16MB 393 (1566 MB), <64MB 25 (557 MB), >=64MB 1 (112 MB)
+  resources touched this frame by: barrier 17 (59 MB), render-target bind 7 (37 MB), raw GPU address 12 (0 MB), descriptor write 1 (21 MB), copy 4 (0 MB)
+  largest default-heap / reserved resources:
+        112.0 MB committed buffer  117440512x1     x1    mips 1  UNKNOWN            samples 1 flags UAV          touched no
+         60.0 MB committed buffer  62914560x1     x1    mips 1  UNKNOWN            samples 1 flags UAV          touched no
+         48.0 MB committed buffer  50331648x1     x1    mips 1  UNKNOWN            samples 1 flags UAV          touched no
+         32.0 MB committed buffer  33554432x1     x1    mips 1  UNKNOWN            samples 1 flags -            touched no
+         31.6 MB placed    tex2d    1920x1080  x4    mips 1  fmt42              samples 1 flags RT UAV       touched no
+         24.0 MB committed buffer  25165824x1     x1    mips 1  UNKNOWN            samples 1 flags -            touched no
+         24.0 MB placed    tex2d    2048x2048  x3    mips 1  fmt53              samples 1 flags DS           touched no
+         24.0 MB placed    tex2d    2048x2048  x3    mips 1  fmt53              samples 1 flags DS           touched no
+         21.3 MB committed tex2d     512x256   x32   mips 6  R11G11B10_FLOAT    samples 1 flags RT UAV       touched no
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched barrier rt desc/copy
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched no
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched no
+         21.1 MB placed    tex2d    1920x1080  x1    mips 5  R16G16B16A16_FLOAT samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x2    mips 1  fmt53              samples 1 flags UAV          touched no
+         16.0 MB committed tex2d    2048x2048  x2    mips 1  fmt53              samples 1 flags UAV          touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB placed    tex2d    2048x2048  x1    mips 1  R11G11B10_FLOAT    samples 1 flags RT UAV       touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB placed    tex2d    2048x2048  x1    mips 1  R11G11B10_FLOAT    samples 1 flags RT UAV       touched no
+         16.0 MB placed    tex2d    2048x2048  x1    mips 1  R11G11B10_FLOAT    samples 1 flags RT UAV       touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         16.0 MB committed tex2d    2048x2048  x1    mips 1  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched barrier 
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB committed tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         15.8 MB placed    tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags UAV          touched no
+         15.8 MB committed tex2d    1920x1080  x1    mips 1  R16G16B16A16_FLOAT samples 1 flags RT UAV       touched no
+         14.1 MB placed    tex2d    1280x720   x4    mips 1  fmt42              samples 1 flags RT UAV       touched no
+         14.1 MB placed    tex2d    1280x720   x4    mips 1  fmt42              samples 1 flags RT UAV       touched no
+         10.5 MB placed    tex2d    1920x1080  x1    mips 5  R8G8B8A8_SRGB      samples 1 flags RT           touched no
+
+== 9. timeline of the largest command lists (raw command order; useful when the game writes no PIX events)
+ list 0000026c5d17ef50: draws 59 dispatches 13 indirect 0, 51 events
+   copy (buffer) x2
+   barrier call x2
+   RT 1920x1080 colors 1 depth 0 x1
+   copy (buffer) x1
+   barrier call x1
+   draw x54
+   RT 0x0 colors 0 depth 0 x1
+   RT 1920x1080 colors 1 depth 0 x1
+   barrier call x1
+   draw x1
+   RT 1920x1080 colors 1 depth 0 x1
+   barrier call x1
+   draw x1
+   RT 1920x1080 colors 1 depth 0 x1
+   barrier call x1
+   draw x1
+   RT 1920x1080 colors 1 depth 0 x1
+   barrier call x1
+   draw x1
+   barrier call x1
+   dispatch 120,68,1 x1
+   barrier call x1
+   dispatch 120,68,1 x1
+   barrier call x1
+   dispatch 60,34,1 x1
+   barrier call x1
+   dispatch 60,34,1 x1
+   barrier call x1
+   dispatch 30,17,1 x1
+   barrier call x1
+   dispatch 30,17,1 x1
+   barrier call x1
+   dispatch 15,9,1 x1
+   barrier call x1
+   dispatch 15,9,1 x1
+   barrier call x1
+   dispatch 1,1,1 x1
+   barrier call x1
+   dispatch 15,9,1 x1
+   barrier call x1
+   dispatch 15,9,1 x1
+   barrier call x1
+   dispatch 15,9,1 x1
+   barrier call x2
+   dispatch 120,68,1 x1
+   RT 1920x1080 colors 1 depth 0 x1
+   RT 0x0 colors 1 depth 0 x1
+   barrier call x1
+   draw x1
+   RT 0x0 colors 0 depth 0 x1
+   barrier call x1
+ list 0000026c08c82d70: draws 4 dispatches 0 indirect 0, 10 events
+   RT 128x128 colors 1 depth 0 x1
+   draw x1
+   RT 128x128 colors 1 depth 0 x1
+   barrier call x1
+   draw x1
+   RT 1024x1024 colors 1 depth 0 x1
+   draw x1
+   RT 1024x1024 colors 1 depth 0 x1
+   barrier call x1
+   draw x1
+
+== 10. descriptors (heap contents are read when the report is written, a moment after the traced frame)
+tracked: 5 descriptor heaps, 31700784 descriptor writes, 223737 descriptors copied, 271838184 operations on heaps the hook did not see (created before it)
+heaps with content:
+  heap 0 CBV/SRV/UAV size 512, filled 35: textures 4 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 25 (132 MB), unknown 0
+  heap 1 CBV/SRV/UAV size 512, filled 38: textures 0 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 23 (125 MB), unknown 0
+  heap 2 CBV/SRV/UAV shader-visible size 512, filled 38: textures 0 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 23 (125 MB), unknown 0
+  heap 3 CBV/SRV/UAV shader-visible size 102400, filled 102265: textures 1 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 25 (132 MB), unknown 0
+reached through the BOUNDED part of descriptor tables this frame (310 graphics + 52 compute table sets): textures 0 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 0 (0 MB), unknown 0
+unbounded (bindless) tables bound this frame: heap, start index, times set -> what lies from that index to the end of the heap
+union of everything reachable through unbounded tables: textures 0 (0 MB), buffers 0 (0 MB), render-target/UAV/depth textures 0 (0 MB), unknown 0
+textures reachable BOTH directly and through bindless: 0 (0 MB)
+per root parameter (parameter text, sets this frame, average filled descriptors, textures and buffers per set, average texture MB per set):
+sampled draws (every 8th, 0): textures reachable directly per draw p50 0 p90 0 max 0 p99 0; texture KB per draw p50 0 p90 0 max 0; buffers per draw p50 0; draws with no direct texture 0
+
+== 11. upload buffers still mapped (28, Map calls seen 132898): values in the bindless range [967232, 1000000)
+scanned 54.5 MB of mapped upload buffers, 2389 values in range; 4 buffers with at least 8 such values (largest first):
+  buffer 0000026a68322ba0 2.00 MB: 2335 values in range, 20 distinct; common gaps in dwords: 16(x1055) 32(x323) 48(x287) | first at dword offsets: 1195=16657 1467=16657 2076=5376 2108=5376 3084=1152 4124=5376 6299=16657 6347=16657
+  buffer 0000026c1b55eb60 0.01 MB: 12 values in range, 1 distinct; common gaps in dwords: 24(x2) 60(x1) 56(x1) | first at dword offsets: 11=15822 515=15822 1031=15822 1291=15822 1371=15822 1431=15822 1451=15822 1583=15822
+  buffer 0000026c357e8ac0 0.01 MB: 12 values in range, 1 distinct; common gaps in dwords: 24(x2) 60(x1) 56(x1) | first at dword offsets: 11=15822 515=15822 1031=15822 1291=15822 1371=15822 1431=15822 1451=15822 1583=15822
+  buffer 0000026c357cc7d0 0.00 MB: 8 values in range, 1 distinct; common gaps in dwords: 56(x1) 48(x1) 24(x1) | first at dword offsets: 11=15822 323=15822 647=15822 671=15822 719=15822 851=15822 915=15822 971=15822
