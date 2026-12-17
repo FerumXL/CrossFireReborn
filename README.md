@@ -6,6 +6,8 @@ Windows-платформа (C++20 ядро + C# .NET 8 WPF) для работы 
 
 Это форк с новым интерфейсом (`ui/CrossFireOverlay`). Что проверено и что нет, смотрите в [docs/ANALYSIS_AND_PORT.md](docs/ANALYSIS_AND_PORT.md), архитектура — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+> **Итог исследования двух карт (13–17.12.2026):** на реальных играх прироста нет, на своих DX12-сценах +52…+93%. Этапы, цифры, провалы и причины: [docs/RESEARCH_HISTORY.md](docs/RESEARCH_HISTORY.md); краткий отчёт на английском: [docs/REPORT_FOR_ANTIGRAVITY.md](docs/REPORT_FOR_ANTIGRAVITY.md).
+
 ---
 
 ## Статус: что работает и что проверено
